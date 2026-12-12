@@ -14,41 +14,29 @@ import { IMAGE_MODELS } from "@/lib/image-models";
 export default function ResultsPage() {
   const router = useRouter();
   const { cards, error, loading, model, retryFailedStyles } = usePhotoboothResults();
-  const [modalState, setModalState] = useState<ResultPreviewState>(null);
+  const [previewStyleId, setPreviewStyleId] =
+    useState<ResultCard["styleId"] | null>(null);
   const showCenteredErrorState = Boolean(error) && cards.length === 0;
 
-  const handleOpenPreview = (card: ResultCard) => {
-    const imageUrl =
-      card.finalImageUrl ??
-      (card.status === "streaming" ? card.partialImageUrl : null);
-    if (!imageUrl) return;
-
-    setModalState({
-      label: card.label,
-      imageUrl,
-      styleId: card.styleId,
-    });
-  };
+  const previewCard = cards.find((card) => card.styleId === previewStyleId);
+  const previewImageUrl =
+    previewCard?.finalImageUrl ?? previewCard?.partialImageUrl;
+  const modalState: ResultPreviewState =
+    previewCard && previewImageUrl
+      ? {
+          label: previewCard.label,
+          imageUrl: previewImageUrl,
+          styleId: previewCard.styleId,
+        }
+      : null;
+  const canDownloadPreview =
+    previewCard?.status === "done" && Boolean(previewCard.finalImageUrl);
 
   const handleDownloadResult = (card: ResultCard) => {
     if (card.status !== "done" || !card.finalImageUrl) return;
 
     downloadUrl(card.finalImageUrl, `${card.styleId}-portrait.png`);
   };
-
-  const canDownloadPreview =
-    modalState !== null &&
-    cards.some(
-      (card) =>
-        card.styleId === modalState.styleId &&
-        card.status === "done" &&
-        Boolean(card.finalImageUrl),
-    );
-
-  const previewDownloadUrl =
-    modalState === null
-      ? null
-      : cards.find((card) => card.styleId === modalState.styleId)?.finalImageUrl;
 
   return (
     <main className="min-h-screen bg-background">
@@ -82,7 +70,7 @@ export default function ResultsPage() {
                     <ResultImageCard
                       card={card}
                       onDownload={handleDownloadResult}
-                      onOpenPreview={handleOpenPreview}
+                      onOpenPreview={(card) => setPreviewStyleId(card.styleId)}
                     />
                   </div>
                 ))}
@@ -99,7 +87,10 @@ export default function ResultsPage() {
           {!loading && cards.some((card) => card.status === "error") ? (
             <Button
               className="h-11 rounded-xl px-5 text-base"
-              onClick={retryFailedStyles}
+              onClick={() => {
+                setPreviewStyleId(null);
+                retryFailedStyles();
+              }}
             >
               Retry failed styles
             </Button>
@@ -119,10 +110,9 @@ export default function ResultsPage() {
       <ResultPreviewModal
         canDownload={canDownloadPreview}
         modalState={modalState}
-        onClose={() => setModalState(null)}
+        onClose={() => setPreviewStyleId(null)}
         onDownload={() => {
-          if (!modalState || !canDownloadPreview || !previewDownloadUrl) return;
-          downloadUrl(previewDownloadUrl, `${modalState.styleId}-portrait.png`);
+          if (previewCard) handleDownloadResult(previewCard);
         }}
       />
     </main>
