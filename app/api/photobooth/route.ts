@@ -16,6 +16,7 @@ import { formatSseChunk, parseSseChunk } from "@/lib/sse";
 import {
   DEFAULT_IMAGE_COMPLEXITY,
   DEFAULT_IMAGE_MODEL,
+  imageModelAccessError,
   isImageComplexity,
   isImageModelId,
   supportsImageComplexity,
@@ -37,6 +38,24 @@ type RequestPayload = {
 type EmitFn = (event: string, data: Record<string, unknown>) => Promise<void>;
 
 type StreamPayload = Record<string, unknown>;
+
+class AccessError extends Error {}
+
+function editError(model: ImageModelId, payload: StreamPayload | null, status?: number) {
+  const error = (payload?.error ?? payload) as StreamPayload | null;
+  if (status === 401) return new AccessError("Check the API credentials for this project.");
+  if (error?.code === "data_residency_mismatch") {
+    return new AccessError("Check the regional endpoint for this project.");
+  }
+  if (
+    error?.code === "model_not_found" ||
+    (error?.code === "invalid_value" && error.param === "model")
+  ) {
+    return new AccessError(imageModelAccessError(model).message);
+  }
+  const fallback = status ? `OpenAI request failed (${status}).` : "OpenAI stream error.";
+  return new Error(typeof error?.message === "string" && error.message ? error.message : fallback);
+}
 
 type ValidationResult<T> =
   | { ok: true; value: T }
@@ -83,6 +102,7 @@ function toDataUrl(base64: string, outputFormat?: unknown): string {
 async function relayOpenAiSseChunk(
   chunk: string,
   styleId: PhotoboothStyleId,
+  model: ImageModelId,
   emit: EmitFn,
 ) {
   const parsed = parseSseChunk(chunk);
@@ -121,17 +141,14 @@ async function relayOpenAiSseChunk(
       return true;
     }
   } else if (eventType === "error" || eventName === "error") {
-    const message =
-      typeof payload.message === "string"
-        ? payload.message
-        : "OpenAI stream error.";
-    throw new Error(message);
+    throw editError(model, payload);
   }
 }
 
 async function relayOpenAiStream(
   stream: ReadableStream<Uint8Array>,
   styleId: PhotoboothStyleId,
+  model: ImageModelId,
   emit: EmitFn
 ) {
   const reader = stream.getReader();
@@ -151,7 +168,7 @@ async function relayOpenAiStream(
         const chunk = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
 
-        if (await relayOpenAiSseChunk(chunk, styleId, emit)) return;
+        if (await relayOpenAiSseChunk(chunk, styleId, model, emit)) return;
 
         boundary = buffer.indexOf("\n\n");
       }
@@ -160,7 +177,7 @@ async function relayOpenAiStream(
     buffer += decoder.decode();
     const remaining = buffer.trim();
     if (remaining) {
-      await relayOpenAiSseChunk(remaining, styleId, emit);
+      await relayOpenAiSseChunk(remaining, styleId, model, emit);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -175,23 +192,7 @@ function isAbortError(error: unknown) {
   return error instanceof Error && error.name === "AbortError";
 }
 
-async function runStyleEdit(
-  styleId: PhotoboothStyleId,
-  model: ImageModelId,
-  complexity: ImageComplexity | undefined,
-  imageDataUrl: string,
-  apiKey: string,
-  emit: EmitFn,
-  signal: AbortSignal
-) {
-  const style = findPhotoboothStyle(styleId);
-  if (!style) return;
-
-  await emit("style-start", {
-    styleId: style.id,
-    label: style.label,
-  });
-
+function imageEditsConnection(apiKey: string) {
   const endpointBase =
     process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1";
   const endpoint = `${endpointBase.replace(/\/$/, "")}/images/edits`;
@@ -208,7 +209,26 @@ async function runStyleEdit(
   if (project) {
     headers["OpenAI-Project"] = project;
   }
+  return { endpoint, headers };
+}
 
+async function runStyleEdit(
+  styleId: PhotoboothStyleId,
+  model: ImageModelId,
+  complexity: ImageComplexity | undefined,
+  imageDataUrl: string,
+  { endpoint, headers }: ReturnType<typeof imageEditsConnection>,
+  emit: EmitFn,
+  signal: AbortSignal
+) {
+  const style = findPhotoboothStyle(styleId);
+  if (!style) return;
+
+  await emit("style-start", {
+    styleId: style.id,
+    label: style.label,
+  });
+  signal.throwIfAborted();
   const response = await fetch(endpoint, {
     method: "POST",
     headers,
@@ -227,22 +247,13 @@ async function runStyleEdit(
   });
 
   if (!response.ok) {
-    let message = `OpenAI request failed (${response.status}).`;
-    try {
-      const payload = (await response.json()) as { error?: { message?: string } };
-      if (typeof payload.error?.message === "string" && payload.error.message) {
-        message = payload.error.message;
-      }
-    } catch {
-      // Ignore parse failures; keep generic message.
-    }
-    throw new Error(message);
+    throw editError(model, await response.json().catch(() => null), response.status);
   }
 
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("text/event-stream") && response.body) {
     let receivedFinal = false;
-    await relayOpenAiStream(response.body, style.id, async (event, data) => {
+    await relayOpenAiStream(response.body, style.id, model, async (event, data) => {
       if (event === "style-final") receivedFinal = true;
       await emit(event, data);
     });
@@ -254,7 +265,7 @@ async function runStyleEdit(
     data?: Array<{ b64_json?: string; output_format?: string }>;
   };
   const first = payload.data?.[0];
-  if (first?.b64_json) {
+  if (typeof first?.b64_json === "string" && first.b64_json) {
     await emit("style-final", {
       styleId: style.id,
       imageDataUrl: toDataUrl(first.b64_json, first.output_format),
@@ -317,6 +328,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const connection = imageEditsConnection(apiKey);
   const encoder = new TextEncoder();
   const upstreamAbortController = new AbortController();
   const onAbort = () => upstreamAbortController.abort();
@@ -356,21 +368,23 @@ export async function POST(request: NextRequest) {
             })),
         });
 
-        const jobs = styleIds.map(async (styleId) => {
+        let remaining: Promise<void[]> | undefined;
+        const run = async (styleId: PhotoboothStyleId, onEvent = emit) => {
           try {
             await runStyleEdit(
               styleId,
               model,
               complexity,
               imageDataUrl,
-              apiKey,
-              emit,
+              connection,
+              onEvent,
               upstreamAbortController.signal
             );
           } catch (error) {
             if (upstreamAbortController.signal.aborted || isAbortError(error)) {
               return;
             }
+            if (!remaining && error instanceof AccessError) throw error;
 
             await emit("style-error", {
               styleId,
@@ -380,9 +394,23 @@ export async function POST(request: NextRequest) {
                   : "Style generation failed.",
             });
           }
-        });
+        };
 
-        await Promise.allSettled(jobs);
+        // Use the first image from a requested edit as proof of access. A
+        // style-specific failure still lets the next selected style run.
+        for (const [index, styleId] of styleIds.entries()) {
+          if (upstreamAbortController.signal.aborted) break;
+          await run(styleId, async (event, data) => {
+            await emit(event, data);
+            if (!remaining && (event === "style-partial" || event === "style-final")) {
+              remaining = Promise.all(styleIds.slice(index + 1).map((id) => run(id)));
+            }
+          });
+          if (remaining) {
+            await remaining;
+            break;
+          }
+        }
 
         if (!upstreamAbortController.signal.aborted) {
           await emit("session-complete", {});

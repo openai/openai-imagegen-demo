@@ -99,6 +99,92 @@ test("route forwards each selected variant, defaults legacy requests, and detect
   }
 });
 
+test("one model denial stops the other styles, including a denial after stream headers", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  });
+  for (const denial of [
+    () => Response.json({ error: { code: "invalid_value", param: "model" } }, { status: 400 }),
+    () => Response.json({ error: { code: "model_not_found" } }, { status: 404 }),
+    () => Response.json({ error: { code: "model_not_found", param: null } }, { status: 403 }),
+    () => new Response(formatSseChunk("error", { type: "error", error: { code: "model_not_found" } }), {
+      headers: { "Content-Type": "text/event-stream" },
+    }),
+  ]) {
+    const upstream = t.mock.method(globalThis, "fetch", async () => denial());
+    const events = await (await POST(request({
+      imageDataUrl, styleIds: ["knitted", "digital-art", "watercolor"], model: "gpt-image-2",
+    }))).text();
+    assert.equal(upstream.mock.callCount(), 1);
+    assert.match(events, /event: session-error/);
+    assert.match(events, /gpt-image-2\.6-sunburst.*gpt-image-2\.6-flare/);
+    assert.match(events, /https:\/\/developers.openai.com\/api\/docs\/deprecations/);
+    assert.doesNotMatch(events, /event: session-complete/);
+    upstream.mock.restore();
+  }
+});
+
+test("a style failure leaves other styles eligible with the same credentials and model", async (t) => {
+  const previous = { OPENAI_API_KEY: process.env.OPENAI_API_KEY, OPENAI_PROJECT_ID: process.env.OPENAI_PROJECT_ID };
+  process.env.OPENAI_API_KEY = "test-key";
+  process.env.OPENAI_PROJECT_ID = "test-project";
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const requests: string[][] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    requests.push([
+      JSON.parse(String(init.body)).model, headers.get("Authorization")!, headers.get("OpenAI-Project")!,
+    ]);
+    if (requests.length === 1) {
+      process.env.OPENAI_PROJECT_ID = "other-project";
+      return Response.json({ error: { code: "invalid_value", param: "prompt" } }, { status: 400 });
+    }
+    return Response.json({ data: [{ b64_json: "aGVsbG8=" }] });
+  });
+  const events = await (await POST(request({
+    imageDataUrl, styleIds: ["knitted", "digital-art", "watercolor"], model: "gpt-image-2",
+  }))).text();
+  assert.deepEqual(requests, Array(3).fill(["gpt-image-2", "Bearer test-key", "test-project"]));
+  assert.equal(events.match(/event: style-error/g)?.length, 1);
+  assert.equal(events.match(/event: style-final/g)?.length, 2);
+  assert.match(events, /event: session-complete/);
+});
+
+test("a partial image starts peers while the first edit finishes", { timeout: 2000 }, async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  });
+  const image = { b64_json: "aGVsbG8=" };
+  let finish: (() => void) | undefined;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (finish) {
+      finish();
+      return Response.json({ data: [image] });
+    }
+    return new Response(new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        controller.enqueue(encoder.encode(formatSseChunk("image_edit.partial_image", image)));
+        finish = () => controller.enqueue(encoder.encode(formatSseChunk("image_edit.completed", image)));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const events = await (await POST(request({ imageDataUrl, styleIds: ["knitted", "watercolor"] }))).text();
+  assert.ok(events.indexOf("event: style-partial") < events.lastIndexOf("event: style-start"));
+  assert.equal(events.match(/event: style-final/g)?.length, 2);
+});
+
 test("client sends chosen model, handles split SSE events, and reports truncated/error responses", async (t) => {
   let body = "";
   const events: string[] = [];

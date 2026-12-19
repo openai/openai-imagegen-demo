@@ -9,13 +9,14 @@ import { usePhotoboothResults } from "@/hooks/use-photobooth-results";
 import { downloadUrl } from "@/lib/browser/file-utils";
 import { clearPhotoboothRequest } from "@/lib/photobooth-session";
 import type { ResultCard, ResultPreviewState } from "@/types/photobooth";
-import { IMAGE_MODELS } from "@/lib/image-models";
+import { IMAGE_MODELS, imageModelAccessError } from "@/lib/image-models";
 
 export default function ResultsPage() {
   const router = useRouter();
   const { cards, error, loading, model, retryFailedStyles } = usePhotoboothResults();
   const [modalState, setModalState] = useState<ResultPreviewState>(null);
   const showCenteredErrorState = Boolean(error) && cards.length === 0;
+  const access = model ? imageModelAccessError(model) : null;
 
   const handleOpenPreview = (card: ResultCard) => {
     const imageUrl =
@@ -66,7 +67,16 @@ export default function ResultsPage() {
           </div>
         ) : (
           <>
-            {error ? (
+            {access && (error === access.message || cards.some((card) => card.error === access.message)) && (
+              <div role="alert" className="mx-auto max-w-lg text-center text-sm">
+                <p className="text-destructive">{access.summary}</p>
+                {access.retirement && <p>{access.retirement.notice}</p>}
+                <a className="underline" href={access.url} target="_blank" rel="noreferrer">
+                  {access.retirement ? "Migration guide" : "Model availability"}
+                </a>
+              </div>
+            )}
+            {error && error !== access?.message ? (
               <p role="alert" className="mb-2 w-full text-center text-sm text-destructive">
                 {error}
               </p>
@@ -80,7 +90,9 @@ export default function ResultsPage() {
                     className="w-[calc(50%-0.375rem)] md:w-[calc(25%-0.75rem)]"
                   >
                     <ResultImageCard
-                      card={card}
+                      card={access && card.error === access.message
+                        ? { ...card, error: "Model unavailable" }
+                        : card}
                       onDownload={handleDownloadResult}
                       onOpenPreview={handleOpenPreview}
                     />

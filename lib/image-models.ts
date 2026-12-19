@@ -25,6 +25,26 @@ export type ImageModelId = (typeof IMAGE_MODELS)[number]["id"];
 
 export const DEFAULT_IMAGE_MODEL: ImageModelId = "gpt-image-2.5-flare";
 
+export const imageModelRetirement = (model: ImageModelId) =>
+  model === "gpt-image-2"
+    ? {
+        notice: "Shutdown is scheduled for February 10, 2027. Consider gpt-image-2.6-sunburst or gpt-image-2.6-flare.",
+        url: "https://developers.openai.com/api/docs/deprecations#2026-11-10-gpt-image-2",
+      }
+    : undefined;
+
+export function imageModelAccessError(model: ImageModelId) {
+  const retirement = imageModelRetirement(model);
+  const summary = `Can't use ${model}. Check this project's model access.`;
+  const url = retirement?.url ?? "https://developers.openai.com/api/docs/guides/rate-limits#model-availability";
+  return {
+    summary,
+    retirement,
+    url,
+    message: [summary, retirement?.notice, url].filter(Boolean).join(" "),
+  };
+}
+
 export const isImageModelId = (value: unknown): value is ImageModelId =>
   IMAGE_MODELS.some((model) => model.id === value);
 

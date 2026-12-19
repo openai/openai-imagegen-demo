@@ -3,6 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   IMAGE_COMPLEXITIES,
   IMAGE_MODELS,
+  imageModelRetirement,
   isImageComplexity,
   isImageModelId,
   supportsImageComplexity,
@@ -25,6 +26,7 @@ export function ModelSelector({
 }: ModelSelectorProps) {
   const id = useId();
   const complexityId = useId();
+  const retirement = imageModelRetirement(selectedModel);
 
   return (
     <div className="flex flex-col gap-4">
@@ -47,6 +49,14 @@ export function ModelSelector({
             ))}
           </SelectContent>
         </Select>
+        {retirement && (
+          <p role="status" className="text-sm">
+            {retirement.notice}{" "}
+            <a className="underline" href={retirement.url} target="_blank" rel="noreferrer">
+              Migration guide
+            </a>
+          </p>
+        )}
       </div>
       {supportsImageComplexity(selectedModel) ? (
         <div className="flex flex-col gap-2">
