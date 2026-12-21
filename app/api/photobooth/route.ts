@@ -396,21 +396,27 @@ export async function POST(request: NextRequest) {
           }
         };
 
-        // Use the first image from a requested edit as proof of access. A
-        // style-specific failure still lets the next selected style run.
-        for (const [index, styleId] of styleIds.entries()) {
-          if (upstreamAbortController.signal.aborted) break;
-          await run(styleId, async (event, data) => {
-            await emit(event, data);
-            if (!remaining && (event === "style-partial" || event === "style-final")) {
-              remaining = Promise.all(styleIds.slice(index + 1).map((id) => run(id)));
-            }
-          });
-          if (remaining) {
-            await remaining;
-            break;
+        const [first, ...peers] = styleIds;
+        const startPeers = () => {
+          if (!remaining && peers.length && !upstreamAbortController.signal.aborted) {
+            remaining = Promise.all(peers.map((id) => run(id)));
           }
+        };
+        // Check the first requested edit for an early access denial. If it
+        // stalls, access is still unknown. Leave the other edits their full
+        // 240-second timeout within this route's 300-second deadline.
+        const timer = peers.length ? setTimeout(startPeers, 5_000) : undefined;
+        try {
+          await run(first, async (event, data) => {
+            await emit(event, data);
+            if (event === "style-partial" || event === "style-final") startPeers();
+          });
+        } finally {
+          clearTimeout(timer);
         }
+        // A style-specific error should not prevent the other styles from running.
+        startPeers();
+        await remaining;
 
         if (!upstreamAbortController.signal.aborted) {
           await emit("session-complete", {});

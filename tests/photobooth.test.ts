@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NextRequest } from "next/server";
-import { POST } from "../app/api/photobooth/route";
+import { maxDuration, POST } from "../app/api/photobooth/route";
 import { DEFAULT_IMAGE_MODEL, IMAGE_MODELS } from "../lib/image-models";
 import { loadPhotoboothRequest, clearPhotoboothRequest, savePhotoboothRequest } from "../lib/photobooth-session";
 import { normalizePhotoboothStyleIds } from "../lib/photobooth-style-utils";
@@ -99,7 +99,7 @@ test("route forwards each selected variant, defaults legacy requests, and detect
   }
 });
 
-test("one model denial stops the other styles, including a denial after stream headers", async (t) => {
+test("an early model denial stops the other styles, including a denial after stream headers", async (t) => {
   const previous = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "test-key";
   t.after(() => {
@@ -156,6 +156,45 @@ test("a style failure leaves other styles eligible with the same credentials and
   assert.equal(events.match(/event: style-error/g)?.length, 1);
   assert.equal(events.match(/event: style-final/g)?.length, 2);
   assert.match(events, /event: session-complete/);
+});
+
+test("a slow first edit leaves time for every download, even if it fails late", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const lateDenial of [false, true]) {
+    const images = ["YQ==", "Yg==", "Yw=="];
+    let calls = 0;
+    const upstream = t.mock.method(globalThis, "fetch", async () => {
+      const i = calls++;
+      await new Promise((resolve) => setTimeout(resolve, [150, 215, 90][i] * 1000));
+      if (lateDenial && i === 0) {
+        return Response.json({ error: { code: "model_not_found" } }, { status: 404 });
+      }
+      return Response.json({ data: [{ b64_json: images[i] }] });
+    });
+    const response = await POST(request({
+      imageDataUrl, styleIds: ["knitted", "digital-art", "watercolor"],
+    }));
+    let events = "";
+    const done = response.text().then((body) => { events = body; });
+    for (let seconds = 0; seconds < maxDuration && !events; seconds++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(1000);
+    }
+    assert.match(events, /event: session-complete/);
+    await done;
+    assert.equal(calls, 3);
+    const expected = lateDenial ? images.slice(1) : images;
+    assert.equal(events.match(/event: style-final/g)?.length, expected.length);
+    for (const image of expected) assert.ok(events.includes(`base64,${image}`));
+    if (lateDenial) assert.match(events, /event: style-error/);
+    upstream.mock.restore();
+  }
 });
 
 test("a partial image starts peers while the first edit finishes", { timeout: 2000 }, async (t) => {
