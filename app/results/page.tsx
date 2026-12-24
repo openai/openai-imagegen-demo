@@ -2,18 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
 import { ResultImageCard } from "@/components/photobooth/result-image-card";
 import { ResultPreviewModal } from "@/components/photobooth/result-preview-modal";
+import { Button } from "@/components/ui/button";
 import { usePhotoboothResults } from "@/hooks/use-photobooth-results";
 import { downloadUrl } from "@/lib/browser/file-utils";
+import { IMAGE_MODELS } from "@/lib/image-models";
 import { clearPhotoboothRequest } from "@/lib/photobooth-session";
 import type { ResultCard, ResultPreviewState } from "@/types/photobooth";
-import { IMAGE_MODELS } from "@/lib/image-models";
 
 export default function ResultsPage() {
   const router = useRouter();
-  const { cards, error, loading, model, retryFailedStyles } = usePhotoboothResults();
+  const { cards, error, loading, model, retryFailedStyles } =
+    usePhotoboothResults();
   const [modalState, setModalState] = useState<ResultPreviewState>(null);
   const showCenteredErrorState = Boolean(error) && cards.length === 0;
 
@@ -48,7 +49,8 @@ export default function ResultsPage() {
   const previewDownloadUrl =
     modalState === null
       ? null
-      : cards.find((card) => card.styleId === modalState.styleId)?.finalImageUrl;
+      : cards.find((card) => card.styleId === modalState.styleId)
+          ?.finalImageUrl;
 
   return (
     <main className="min-h-screen bg-background">
@@ -67,7 +69,10 @@ export default function ResultsPage() {
         ) : (
           <>
             {error ? (
-              <p role="alert" className="mb-2 w-full text-center text-sm text-destructive">
+              <p
+                role="alert"
+                className="mb-2 w-full text-center text-sm text-destructive"
+              >
                 {error}
               </p>
             ) : null}

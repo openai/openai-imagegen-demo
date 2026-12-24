@@ -31,4 +31,3 @@ export const formatSseChunk = (
   eventName: string,
   payload: Record<string, unknown>,
 ) => `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-

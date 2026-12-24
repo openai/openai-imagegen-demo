@@ -59,7 +59,7 @@ export const ResultImageCard = ({
           </div>
 
           {activeImage ? (
-            // eslint-disable-next-line @next/next/no-img-element -- Result previews are generated data URLs.
+            // biome-ignore lint/performance/noImgElement: Streamed results are data URLs.
             <img
               src={activeImage}
               alt={`${card.label} result`}
@@ -84,11 +84,7 @@ export const ResultImageCard = ({
       <div className="flex items-center justify-between px-3 py-3">
         <p className="text-base font-medium">{card.label}</p>
         {canDownload ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => onDownload(card)}
-          >
+          <Button size="sm" variant="ghost" onClick={() => onDownload(card)}>
             <Download data-icon="inline-start" />
             Download
           </Button>

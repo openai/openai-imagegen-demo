@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { readFileAsDataUrl } from "@/lib/browser/file-utils";
 import type { SelectedImage } from "@/types/photobooth";
 
@@ -9,14 +9,16 @@ export const usePhotoboothCapture = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
-  const [selectedImage, setSelectedImage] = useState<SelectedImage | null>(null);
-  const [cameraError, setCameraError] = useState("");
+  const [selectedImage, setSelectedImage] = useState<SelectedImage | null>(
+    null,
+  );
+  const [captureError, setCaptureError] = useState("");
   const [isDragActive, setDragActive] = useState(false);
 
   useEffect(() => {
     return () => {
       if (!cameraStream) return;
-      cameraStream.getTracks().forEach((track) => track.stop());
+      for (const track of cameraStream.getTracks()) track.stop();
     };
   }, [cameraStream]);
 
@@ -26,7 +28,9 @@ export const usePhotoboothCapture = () => {
     const video = videoRef.current;
     video.srcObject = cameraStream;
     video.play().catch(() => {
-      setCameraError("Unable to start camera preview.");
+      if (video.srcObject === cameraStream) {
+        setCaptureError("Unable to start camera preview.");
+      }
     });
 
     return () => {
@@ -37,20 +41,17 @@ export const usePhotoboothCapture = () => {
   }, [cameraStream]);
 
   const stopCamera = useCallback(() => {
-    setCameraStream((currentStream) => {
-      currentStream?.getTracks().forEach((track) => track.stop());
-      return null;
-    });
+    setCameraStream(null);
   }, []);
 
   const resetCapture = useCallback(() => {
     setSelectedImage(null);
-    setCameraError("");
+    setCaptureError("");
     stopCamera();
   }, [stopCamera]);
 
   const startCamera = useCallback(async () => {
-    setCameraError("");
+    setCaptureError("");
     setSelectedImage(null);
     stopCamera();
 
@@ -61,7 +62,7 @@ export const usePhotoboothCapture = () => {
       });
       setCameraStream(stream);
     } catch {
-      setCameraError("Camera access failed. You can still upload an image.");
+      setCaptureError("Camera access failed. You can still upload an image.");
     }
   }, [stopCamera]);
 
@@ -75,7 +76,7 @@ export const usePhotoboothCapture = () => {
       video.videoWidth <= 0 ||
       video.videoHeight <= 0
     ) {
-      setCameraError("Camera is still getting ready.");
+      setCaptureError("Camera is still getting ready.");
       return;
     }
 
@@ -94,7 +95,11 @@ export const usePhotoboothCapture = () => {
     context.drawImage(video, 0, 0, width, height);
     context.restore();
 
-    setSelectedImage({ dataUrl: canvas.toDataURL("image/png"), source: "camera" });
+    setCaptureError("");
+    setSelectedImage({
+      dataUrl: canvas.toDataURL("image/png"),
+      source: "camera",
+    });
     stopCamera();
   }, [stopCamera]);
 
@@ -105,17 +110,17 @@ export const usePhotoboothCapture = () => {
   const handleUploadFile = useCallback(
     async (file: File) => {
       if (!file.type.startsWith("image/")) {
-        setCameraError("Please drop or upload an image file.");
+        setCaptureError("Please drop or upload an image file.");
         return;
       }
 
       try {
         const dataUrl = await readFileAsDataUrl(file);
         setSelectedImage({ dataUrl, source: "upload" });
-        setCameraError("");
+        setCaptureError("");
         stopCamera();
       } catch {
-        setCameraError("Unable to process uploaded image.");
+        setCaptureError("Unable to process uploaded image.");
       }
     },
     [stopCamera],
@@ -158,7 +163,7 @@ export const usePhotoboothCapture = () => {
 
   return {
     canvasRef,
-    cameraError,
+    captureError,
     cameraStream,
     fileInputRef,
     isDragActive,
@@ -169,6 +174,7 @@ export const usePhotoboothCapture = () => {
     openUploadPicker,
     resetCapture,
     selectedImage,
+    setCaptureError,
     startCamera,
     takePhoto,
     videoRef,
