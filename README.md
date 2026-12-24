@@ -91,7 +91,7 @@ Run `npm run format` to apply Biome's formatting fixes. The type check generates
 5. Download the final image or retry only the styles that failed.
 6. Click `Create another set` to restart the flow.
 
-When you select several styles, the first edit starts immediately. The rest start on the first preview, final image, style-specific failure, or after five seconds without a result. An early credential, model, or regional access denial stops the queued edits. A later denial can still affect requests that have already started.
+When you select several styles, the first edit starts immediately. The rest start on the first preview, final image, or style-specific failure. If the first edit is still pending after five seconds, the other edits start too. When an HTTP error arrives before that deadline, the app allows up to one second to read its details. An early credential, model, or regional access denial stops the queued edits. A later denial can still affect requests that have already started.
 
 [GPT Image 2 is scheduled to retire on February 10, 2027](https://developers.openai.com/api/docs/deprecations#2026-11-10-gpt-image-2). Select GPT Image 2.6 Sunburst or Flare to migrate.
 

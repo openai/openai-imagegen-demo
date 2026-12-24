@@ -199,7 +199,9 @@ for (const status of [401, 403]) {
   });
 }
 
-test("a denial takes effect before upstream reader cleanup finishes", async (t) => {
+test("a denial takes effect before upstream reader cleanup finishes", {
+  timeout: 3000,
+}, async (t) => {
   const cleanup = Promise.withResolvers<void>();
   t.after(() => cleanup.resolve());
   const edits = mockEdits(
@@ -288,12 +290,12 @@ test("downstream cancellation while waiting prevents any further edits", async (
   const response = await generate(client.signal);
   assert.ok(response.body);
   await response.body.cancel();
+  assert.ok(edits.mock.calls[0].arguments[1]?.signal?.aborted);
   client.abort();
   t.mock.timers.tick(6000);
   delayed.resolve(success());
   await flush();
   assert.equal(edits.mock.callCount(), 1);
-  assert.ok(edits.mock.calls[0].arguments[1]?.signal?.aborted);
 });
 
 test("malformed and premature terminal events never count as completion", async (t) => {
@@ -376,10 +378,35 @@ test("invalid image fields and oversized errors never reach the client", async (
         }),
         { headers },
       );
-    return new Response(marker.repeat(4000), { status: 403 });
+    return Response.json(
+      { padding: marker.repeat(4000), error: modelError },
+      { status: 403 },
+    );
   });
   const text = await (await generate()).text();
   assert.doesNotMatch(text, /private-provider-detail|style-final/);
   assert.equal(text.match(/event: style-error/g)?.length, 3);
   assert.match(text, /access_denied/);
+});
+
+test("classify an HTTP error that arrives just before five seconds even if its body finishes later", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = Promise.withResolvers<Response>();
+  const edits = mockEdits(t, (_signal, index) =>
+    index ? success() : first.promise,
+  );
+  const result = (await generate()).text();
+  t.mock.timers.tick(4999);
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  first.resolve(new Response(readable, { status: 404 }));
+  await flush();
+  t.mock.timers.tick(2);
+  await flush();
+  const writer = writable.getWriter();
+  await writer.write(encoder.encode(JSON.stringify({ error: modelError })));
+  await writer.close();
+  const text = await result;
+  assert.equal(edits.mock.callCount(), 1);
+  assert.match(text, /model_unavailable/);
+  assert.doesNotMatch(text, /session-complete/);
 });

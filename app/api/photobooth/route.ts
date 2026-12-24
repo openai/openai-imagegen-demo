@@ -223,10 +223,9 @@ async function runEdits(
       emit("style-start", { styleId: id, label: style.label });
       const response = await requestEdit(style.prompt);
       if (!response.ok) {
-        // Stop the deadline before reading a denial body. A style-specific
-        // policy failure will still release the other edits when classified.
-        if (response.status === 401 || response.status === 403)
-          clearTimeout(timer);
+        // The status can arrive just before the deadline. Let the bounded
+        // error reader distinguish a shared denial from a style failure.
+        clearTimeout(timer);
         throw await responseError(response);
       }
       await relayEdit(response, id, (event, data) => {
