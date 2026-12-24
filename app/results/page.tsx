@@ -68,7 +68,7 @@ export default function ResultsPage() {
                 {cards.map((card) => (
                   <div
                     key={card.styleId}
-                    className="w-[calc(50%-0.375rem)] md:w-[calc(25%-0.75rem)]"
+                    className="w-[calc(50%-0.375rem)] min-w-[min(100%,8.5rem)] md:w-[calc(25%-0.75rem)]"
                   >
                     <ResultImageCard
                       card={card}
@@ -90,7 +90,7 @@ export default function ResultsPage() {
         <div className="flex flex-wrap justify-center gap-3 pb-3 pt-6 md:pt-8">
           {!loading && cards.some((card) => card.status === "error") ? (
             <Button
-              className="h-11 rounded-xl px-5 text-base"
+              className="h-auto min-h-11 rounded-xl px-5 text-base whitespace-normal"
               ref={retryButton}
               onClick={() => {
                 setPreviewId(null);
@@ -101,7 +101,7 @@ export default function ResultsPage() {
             </Button>
           ) : null}
           <Button
-            className="h-11 rounded-xl bg-black px-5 text-base text-white hover:bg-black/90"
+            className="h-auto min-h-11 rounded-xl bg-black px-5 text-base whitespace-normal text-white hover:bg-black/90"
             onClick={() => router.push("/")}
           >
             Create another set

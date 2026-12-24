@@ -3,6 +3,15 @@ export type ParsedSseChunk = {
   data: string;
 };
 
+export function isEventStream(response: Response) {
+  const mediaType = response.headers
+    .get("content-type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+  return mediaType === "text/event-stream";
+}
+
 export const parseSseChunk = (rawChunk: string): ParsedSseChunk | null => {
   const lines = rawChunk.split("\n");
   let eventName = "message";
