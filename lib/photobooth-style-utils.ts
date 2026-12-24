@@ -19,8 +19,9 @@ export const normalizePhotoboothStyleIds = (
 
   const uniqueStyleIds = Array.from(new Set(styleIds));
 
-  return uniqueStyleIds.filter(
-    (styleId): styleId is PhotoboothStyleId =>
+  return uniqueStyleIds
+    .filter((styleId): styleId is PhotoboothStyleId =>
       Boolean(findPhotoboothStyle(styleId)),
-  ).slice(0, maxStyles);
+    )
+    .slice(0, maxStyles);
 };

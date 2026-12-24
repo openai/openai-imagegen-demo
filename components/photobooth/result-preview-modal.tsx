@@ -1,4 +1,5 @@
 import { Download, X } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import type { ResultPreviewState } from "@/types/photobooth";
 
@@ -15,20 +16,22 @@ export const ResultPreviewModal = ({
   onClose,
   onDownload,
 }: ResultPreviewModalProps) => {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (modalState) dialogRef.current?.showModal();
+  }, [modalState]);
+
   if (!modalState) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/90"
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      className="m-auto max-w-none overflow-visible bg-transparent backdrop:bg-black/90"
+      closedby="any"
       aria-label={`${modalState.label} preview`}
-      onClick={onClose}
+      onClose={onClose}
     >
-      <div
-        className="absolute inset-x-4 top-4 z-10 flex items-center justify-between md:inset-x-8"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="fixed inset-x-4 top-4 z-10 flex items-center justify-between md:inset-x-8">
         <p className="rounded-full border border-white/20 bg-black/35 px-3 py-1.5 text-sm font-medium text-white backdrop-blur-md md:text-base">
           {modalState.label}
         </p>
@@ -48,7 +51,7 @@ export const ResultPreviewModal = ({
             variant="ghost"
             size="icon"
             className="size-9 rounded-full text-white hover:bg-white/15 hover:text-white"
-            onClick={onClose}
+            onClick={() => dialogRef.current?.close()}
             aria-label="Close preview"
           >
             <X />
@@ -56,19 +59,12 @@ export const ResultPreviewModal = ({
         </div>
       </div>
 
-      <div className="flex h-full w-full items-center justify-center p-4 pt-20 md:p-10 md:pt-24">
-        <div
-          className="flex max-h-full max-w-full items-center justify-center"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element -- Result previews are generated data URLs. */}
-          <img
-            src={modalState.imageUrl}
-            alt={`${modalState.label} full preview`}
-            className="max-h-[calc(100svh-8rem)] max-w-[calc(100vw-2rem)] rounded-xl object-contain shadow-2xl md:max-h-[calc(100svh-10rem)] md:max-w-[calc(100vw-5rem)]"
-          />
-        </div>
-      </div>
-    </div>
+      {/* biome-ignore lint/performance/noImgElement: Streamed results are data URLs. */}
+      <img
+        src={modalState.imageUrl}
+        alt={`${modalState.label} full preview`}
+        className="max-h-[calc(100svh-8rem)] max-w-[calc(100vw-2rem)] rounded-xl object-contain shadow-2xl md:max-h-[calc(100svh-10rem)] md:max-w-[calc(100vw-5rem)]"
+      />
+    </dialog>
   );
 };

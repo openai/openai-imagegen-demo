@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
-import { findPhotoboothStyle, type PhotoboothStyleId } from "@/lib/photobooth-styles";
 import { buildInitialResultCards } from "@/lib/photobooth-results";
 import { loadPhotoboothRequest } from "@/lib/photobooth-session";
-import type { PhotoboothRequestPayload, ResultCard } from "@/types/photobooth";
 import {
-  streamImagegenStyles,
+  findPhotoboothStyle,
+  type PhotoboothStyleId,
+} from "@/lib/photobooth-styles";
+import {
   type ImagegenStreamEventName,
+  streamImagegenStyles,
 } from "@/services/imagegen-api";
+import type { PhotoboothRequestPayload, ResultCard } from "@/types/photobooth";
 
 const resolveStyleId = (value: unknown): PhotoboothStyleId | null => {
   if (typeof value !== "string") return null;
@@ -14,7 +17,8 @@ const resolveStyleId = (value: unknown): PhotoboothStyleId | null => {
 };
 
 export const usePhotoboothResults = () => {
-  const [requestData, setRequestData] = useState<PhotoboothRequestPayload | null>(null);
+  const [requestData, setRequestData] =
+    useState<PhotoboothRequestPayload | null>(null);
   const [cards, setCards] = useState<ResultCard[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -49,8 +53,10 @@ export const usePhotoboothResults = () => {
     setCards((previousCards) => {
       const freshCards = buildInitialResultCards(requestData.styleIds);
       return previousCards.length
-        ? previousCards.map((card) =>
-            freshCards.find((fresh) => fresh.styleId === card.styleId) ?? card,
+        ? previousCards.map(
+            (card) =>
+              freshCards.find((fresh) => fresh.styleId === card.styleId) ??
+              card,
           )
         : freshCards;
     });
@@ -141,18 +147,27 @@ export const usePhotoboothResults = () => {
         if (controller.signal.aborted) return;
         const message = cause instanceof Error ? cause.message : "";
         failureMessage =
-          /network\s*error|failed to fetch|load failed|network request failed/i.test(message)
+          /network\s*error|failed to fetch|load failed|network request failed/i.test(
+            message,
+          )
             ? "Connection lost while generating images. Check that the app is running, then retry the failed styles."
             : message || "Failed to generate styles. Retry the failed styles.";
         setError(failureMessage);
       })
       .finally(() => {
         if (!controller.signal.aborted) {
-          setCards((previousCards) => previousCards.map((card) =>
-            card.status === "queued" || card.status === "streaming"
-              ? { ...card, status: "error", partialImageUrl: null, error: failureMessage }
-              : card,
-          ));
+          setCards((previousCards) =>
+            previousCards.map((card) =>
+              card.status === "queued" || card.status === "streaming"
+                ? {
+                    ...card,
+                    status: "error",
+                    partialImageUrl: null,
+                    error: failureMessage,
+                  }
+                : card,
+            ),
+          );
           setLoading(false);
         }
       });

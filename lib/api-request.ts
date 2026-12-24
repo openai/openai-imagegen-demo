@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
 
 const getEnvAllowedOrigins = (): Set<string> => {
   const allowed = new Set<string>();
@@ -16,7 +16,10 @@ const getEnvAllowedOrigins = (): Set<string> => {
 
 const ALLOWED_FROM_ENV = getEnvAllowedOrigins();
 
-const isAllowedReferer = (referer: string | null, allowedOrigins: Set<string>) => {
+const isAllowedReferer = (
+  referer: string | null,
+  allowedOrigins: Set<string>,
+) => {
   if (!referer) return false;
 
   try {
@@ -27,15 +30,8 @@ const isAllowedReferer = (referer: string | null, allowedOrigins: Set<string>) =
   }
 };
 
-export function middleware(req: NextRequest) {
-  if (!req.nextUrl.pathname.startsWith("/api/")) {
-    return NextResponse.next();
-  }
-
-  if (req.method === "OPTIONS") {
-    return new NextResponse(null, { status: 204 });
-  }
-
+// Validate in the route so Next.js Proxy doesn't buffer and truncate large uploads.
+export function validateApiRequest(req: NextRequest): Response | null {
   const allowedOrigins = new Set(ALLOWED_FROM_ENV);
   allowedOrigins.add(req.nextUrl.origin);
   // Next.js may normalize a loopback request URL to localhost. Preserve the
@@ -45,41 +41,35 @@ export function middleware(req: NextRequest) {
     try {
       allowedOrigins.add(new URL(`${req.nextUrl.protocol}//${host}`).origin);
     } catch {
-      return NextResponse.json(
-        { error: "Invalid Host header" },
-        { status: 400 },
-      );
+      return Response.json({ error: "Invalid Host header" }, { status: 400 });
     }
   }
 
   const incomingOrigin = req.headers.get("origin");
-  const isAllowedOrigin =
-    incomingOrigin !== null && allowedOrigins.has(incomingOrigin);
-  const isRefererAllowed = isAllowedReferer(
-    req.headers.get("referer"),
-    allowedOrigins,
-  );
-
-  if (!isAllowedOrigin && !isRefererAllowed) {
-    return NextResponse.json(
+  const allowed =
+    incomingOrigin === null
+      ? isAllowedReferer(req.headers.get("referer"), allowedOrigins)
+      : allowedOrigins.has(incomingOrigin);
+  if (!allowed) {
+    return Response.json(
       { error: "Forbidden - invalid Origin/Referer" },
       { status: 403 },
     );
   }
 
   if (req.method === "POST") {
-    const contentType = (req.headers.get("content-type") || "").toLowerCase();
-    if (!contentType.startsWith("application/json")) {
-      return NextResponse.json(
+    const mediaType = req.headers
+      .get("content-type")
+      ?.split(";", 1)[0]
+      .trim()
+      .toLowerCase();
+    if (mediaType !== "application/json") {
+      return Response.json(
         { error: "Unsupported Media Type" },
         { status: 415 },
       );
     }
   }
 
-  return NextResponse.next();
+  return null;
 }
-
-export const config = {
-  matcher: ["/api/:path*"],
-};

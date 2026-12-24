@@ -1,8 +1,5 @@
 import { StyleOptionCard } from "@/components/photobooth/style-option-card";
-import {
-  MAX_SELECTED_STYLES,
-  STYLE_LIMIT_TOOLTIP,
-} from "@/lib/constants";
+import { MAX_SELECTED_STYLES, STYLE_LIMIT_TOOLTIP } from "@/lib/constants";
 import {
   PHOTOBOOTH_STYLES,
   type PhotoboothStyleId,
@@ -47,4 +44,3 @@ export const StyleOptionsList = ({
     })}
   </div>
 );
-

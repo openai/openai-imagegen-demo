@@ -1,24 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { readFileAsDataUrl } from "@/lib/browser/file-utils";
 import type { SelectedImage } from "@/types/photobooth";
+
+type CameraRequest = { stream?: MediaStream };
+
+function stopTracks(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop();
+}
 
 export const usePhotoboothCapture = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraRequest = useRef<CameraRequest | null>(null);
 
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
-  const [selectedImage, setSelectedImage] = useState<SelectedImage | null>(null);
-  const [cameraError, setCameraError] = useState("");
+  const [selectedImage, setSelectedImage] = useState<SelectedImage | null>(
+    null,
+  );
+  const [captureError, setCaptureError] = useState("");
   const [isDragActive, setDragActive] = useState(false);
 
-  useEffect(() => {
-    return () => {
-      if (!cameraStream) return;
-      cameraStream.getTracks().forEach((track) => track.stop());
-    };
-  }, [cameraStream]);
+  const releaseCamera = useCallback(() => {
+    const stream = cameraRequest.current?.stream;
+    cameraRequest.current = null;
+    if (stream) stopTracks(stream);
+  }, []);
+
+  useEffect(() => releaseCamera, [releaseCamera]);
 
   useEffect(() => {
     if (!cameraStream || !videoRef.current) return;
@@ -26,7 +36,9 @@ export const usePhotoboothCapture = () => {
     const video = videoRef.current;
     video.srcObject = cameraStream;
     video.play().catch(() => {
-      setCameraError("Unable to start camera preview.");
+      if (video.srcObject === cameraStream) {
+        setCaptureError("Unable to start camera preview.");
+      }
     });
 
     return () => {
@@ -37,31 +49,39 @@ export const usePhotoboothCapture = () => {
   }, [cameraStream]);
 
   const stopCamera = useCallback(() => {
-    setCameraStream((currentStream) => {
-      currentStream?.getTracks().forEach((track) => track.stop());
-      return null;
-    });
-  }, []);
+    releaseCamera();
+    setCameraStream(null);
+  }, [releaseCamera]);
 
   const resetCapture = useCallback(() => {
     setSelectedImage(null);
-    setCameraError("");
+    setCaptureError("");
     stopCamera();
   }, [stopCamera]);
 
   const startCamera = useCallback(async () => {
-    setCameraError("");
+    setCaptureError("");
     setSelectedImage(null);
     stopCamera();
 
+    const request: CameraRequest = {};
+    cameraRequest.current = request;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user" },
         audio: false,
       });
+      // A file upload, another camera request or navigation may have won the race.
+      if (cameraRequest.current !== request) {
+        stopTracks(stream);
+        return;
+      }
+      request.stream = stream;
       setCameraStream(stream);
     } catch {
-      setCameraError("Camera access failed. You can still upload an image.");
+      if (cameraRequest.current !== request) return;
+      cameraRequest.current = null;
+      setCaptureError("Camera access failed. You can still upload an image.");
     }
   }, [stopCamera]);
 
@@ -75,7 +95,7 @@ export const usePhotoboothCapture = () => {
       video.videoWidth <= 0 ||
       video.videoHeight <= 0
     ) {
-      setCameraError("Camera is still getting ready.");
+      setCaptureError("Camera is still getting ready.");
       return;
     }
 
@@ -94,7 +114,11 @@ export const usePhotoboothCapture = () => {
     context.drawImage(video, 0, 0, width, height);
     context.restore();
 
-    setSelectedImage({ dataUrl: canvas.toDataURL("image/png"), source: "camera" });
+    setCaptureError("");
+    setSelectedImage({
+      dataUrl: canvas.toDataURL("image/png"),
+      source: "camera",
+    });
     stopCamera();
   }, [stopCamera]);
 
@@ -105,17 +129,17 @@ export const usePhotoboothCapture = () => {
   const handleUploadFile = useCallback(
     async (file: File) => {
       if (!file.type.startsWith("image/")) {
-        setCameraError("Please drop or upload an image file.");
+        setCaptureError("Please drop or upload an image file.");
         return;
       }
 
       try {
         const dataUrl = await readFileAsDataUrl(file);
         setSelectedImage({ dataUrl, source: "upload" });
-        setCameraError("");
+        setCaptureError("");
         stopCamera();
       } catch {
-        setCameraError("Unable to process uploaded image.");
+        setCaptureError("Unable to process uploaded image.");
       }
     },
     [stopCamera],
@@ -158,7 +182,7 @@ export const usePhotoboothCapture = () => {
 
   return {
     canvasRef,
-    cameraError,
+    captureError,
     cameraStream,
     fileInputRef,
     isDragActive,
@@ -169,6 +193,7 @@ export const usePhotoboothCapture = () => {
     openUploadPicker,
     resetCapture,
     selectedImage,
+    setCaptureError,
     startCamera,
     takePhoto,
     videoRef,

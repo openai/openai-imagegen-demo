@@ -37,6 +37,7 @@ export const CaptureStage = ({
 
   return (
     <section
+      aria-label="Photo capture and upload"
       className={cn(
         "relative flex min-h-[40dvh] flex-1 flex-col overflow-hidden rounded-3xl border bg-card/80 lg:min-h-0",
         isDragActive ? "border-primary ring-2 ring-primary/30" : "",
@@ -58,13 +59,15 @@ export const CaptureStage = ({
       ) : null}
 
       {selectedImageDataUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element -- Selected photos are local data URLs.
+        // biome-ignore lint/performance/noImgElement: The photo is a local data URL.
         <img
           src={selectedImageDataUrl}
           alt="Selected portrait"
           className={cn(
             "h-full w-full",
-            selectedImageSource === "upload" ? "object-contain" : "object-cover",
+            selectedImageSource === "upload"
+              ? "object-contain"
+              : "object-cover",
           )}
         />
       ) : cameraStream ? (

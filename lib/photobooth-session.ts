@@ -1,5 +1,4 @@
 import { PHOTOBOOTH_SESSION_STORAGE_KEY } from "@/lib/constants";
-import { normalizePhotoboothStyleIds } from "@/lib/photobooth-style-utils";
 import {
   DEFAULT_IMAGE_COMPLEXITY,
   DEFAULT_IMAGE_MODEL,
@@ -7,6 +6,7 @@ import {
   isImageModelId,
   supportsImageComplexity,
 } from "@/lib/image-models";
+import { normalizePhotoboothStyleIds } from "@/lib/photobooth-style-utils";
 import type { PhotoboothRequestPayload } from "@/types/photobooth";
 
 const hasSessionStorage = () => typeof window !== "undefined";
@@ -15,7 +15,10 @@ export const savePhotoboothRequest = (request: PhotoboothRequestPayload) => {
   if (!hasSessionStorage()) return false;
 
   try {
-    sessionStorage.setItem(PHOTOBOOTH_SESSION_STORAGE_KEY, JSON.stringify(request));
+    sessionStorage.setItem(
+      PHOTOBOOTH_SESSION_STORAGE_KEY,
+      JSON.stringify(request),
+    );
     return true;
   } catch {
     return false;
@@ -46,10 +49,13 @@ export const loadPhotoboothRequest = (): PhotoboothRequestPayload | null => {
 
     const styleIds = normalizePhotoboothStyleIds(parsed.styleIds);
     if (!styleIds.length) return null;
-    const model = parsed.model === undefined ? DEFAULT_IMAGE_MODEL : parsed.model;
+    const model =
+      parsed.model === undefined ? DEFAULT_IMAGE_MODEL : parsed.model;
     if (!isImageModelId(model)) return null;
     const complexity = supportsImageComplexity(model)
-      ? parsed.complexity === undefined ? DEFAULT_IMAGE_COMPLEXITY : parsed.complexity
+      ? parsed.complexity === undefined
+        ? DEFAULT_IMAGE_COMPLEXITY
+        : parsed.complexity
       : undefined;
     if (complexity !== undefined && !isImageComplexity(complexity)) return null;
 

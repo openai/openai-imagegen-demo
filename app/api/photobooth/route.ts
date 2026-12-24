@@ -1,4 +1,5 @@
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
+import { validateApiRequest } from "@/lib/api-request";
 import {
   OPENAI_IMAGE_OUTPUT_FORMAT,
   OPENAI_IMAGE_OUTPUT_REQUIREMENTS,
@@ -6,6 +7,15 @@ import {
   OPENAI_IMAGE_QUALITY,
   OPENAI_IMAGE_SIZE,
 } from "@/lib/constants";
+import {
+  DEFAULT_IMAGE_COMPLEXITY,
+  DEFAULT_IMAGE_MODEL,
+  type ImageComplexity,
+  type ImageModelId,
+  isImageComplexity,
+  isImageModelId,
+  supportsImageComplexity,
+} from "@/lib/image-models";
 import { normalizePhotoboothStyleIds } from "@/lib/photobooth-style-utils";
 import {
   findPhotoboothStyle,
@@ -13,15 +23,6 @@ import {
   type PhotoboothStyleId,
 } from "@/lib/photobooth-styles";
 import { formatSseChunk, parseSseChunk } from "@/lib/sse";
-import {
-  DEFAULT_IMAGE_COMPLEXITY,
-  DEFAULT_IMAGE_MODEL,
-  isImageComplexity,
-  isImageModelId,
-  supportsImageComplexity,
-  type ImageComplexity,
-  type ImageModelId,
-} from "@/lib/image-models";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,8 +40,7 @@ type EmitFn = (event: string, data: Record<string, unknown>) => Promise<void>;
 type StreamPayload = Record<string, unknown>;
 
 type ValidationResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; message: string; status: number };
+  { ok: true; value: T } | { ok: false; message: string; status: number };
 
 function isImageDataUrl(value: unknown): value is string {
   return (
@@ -56,7 +56,11 @@ async function readJsonPayload(
   try {
     const value: unknown = await request.json();
     if (!value || typeof value !== "object" || Array.isArray(value)) {
-      return { ok: false, message: "Request body must be a JSON object", status: 400 };
+      return {
+        ok: false,
+        message: "Request body must be a JSON object",
+        status: 400,
+      };
     }
     return {
       ok: true,
@@ -96,8 +100,7 @@ async function relayOpenAiSseChunk(
     payload = { message: data };
   }
 
-  const eventType =
-    typeof payload.type === "string" ? payload.type : eventName;
+  const eventType = typeof payload.type === "string" ? payload.type : eventName;
 
   if (eventType === "image_edit.partial_image") {
     const b64 = payload.b64_json;
@@ -132,7 +135,7 @@ async function relayOpenAiSseChunk(
 async function relayOpenAiStream(
   stream: ReadableStream<Uint8Array>,
   styleId: PhotoboothStyleId,
-  emit: EmitFn
+  emit: EmitFn,
 ) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -182,7 +185,7 @@ async function runStyleEdit(
   imageDataUrl: string,
   apiKey: string,
   emit: EmitFn,
-  signal: AbortSignal
+  signal: AbortSignal,
 ) {
   const style = findPhotoboothStyle(styleId);
   if (!style) return;
@@ -229,7 +232,9 @@ async function runStyleEdit(
   if (!response.ok) {
     let message = `OpenAI request failed (${response.status}).`;
     try {
-      const payload = (await response.json()) as { error?: { message?: string } };
+      const payload = (await response.json()) as {
+        error?: { message?: string };
+      };
       if (typeof payload.error?.message === "string" && payload.error.message) {
         message = payload.error.message;
       }
@@ -246,7 +251,8 @@ async function runStyleEdit(
       if (event === "style-final") receivedFinal = true;
       await emit(event, data);
     });
-    if (!receivedFinal) throw new Error("Image stream ended before a final image was returned.");
+    if (!receivedFinal)
+      throw new Error("Image stream ended before a final image was returned.");
     return;
   }
 
@@ -265,15 +271,19 @@ async function runStyleEdit(
 }
 
 export async function POST(request: NextRequest) {
+  const rejection = validateApiRequest(request);
+  if (rejection) return rejection;
+
   const bodyResult = await readJsonPayload(request);
   if (!bodyResult.ok) {
     return Response.json(
       { error: { message: bodyResult.message } },
-      { status: bodyResult.status }
+      { status: bodyResult.status },
     );
   }
   const payload = bodyResult.value;
-  const model = payload.model === undefined ? DEFAULT_IMAGE_MODEL : payload.model;
+  const model =
+    payload.model === undefined ? DEFAULT_IMAGE_MODEL : payload.model;
   if (!isImageModelId(model)) {
     return Response.json(
       { error: { message: "Select a supported image model." } },
@@ -282,19 +292,29 @@ export async function POST(request: NextRequest) {
   }
 
   const complexity = supportsImageComplexity(model)
-    ? payload.complexity === undefined ? DEFAULT_IMAGE_COMPLEXITY : payload.complexity
+    ? payload.complexity === undefined
+      ? DEFAULT_IMAGE_COMPLEXITY
+      : payload.complexity
     : undefined;
   if (complexity !== undefined && !isImageComplexity(complexity)) {
     return Response.json(
-      { error: { message: "Select a supported complexity: low, medium, or high." } },
+      {
+        error: {
+          message: "Select a supported complexity: low, medium, or high.",
+        },
+      },
       { status: 400 },
     );
   }
 
   if (!isImageDataUrl(payload.imageDataUrl)) {
     return Response.json(
-      { error: { message: "imageDataUrl must be a valid base64 image data URL" } },
-      { status: 400 }
+      {
+        error: {
+          message: "imageDataUrl must be a valid base64 image data URL",
+        },
+      },
+      { status: 400 },
     );
   }
   const imageDataUrl = payload.imageDataUrl;
@@ -303,7 +323,7 @@ export async function POST(request: NextRequest) {
   if (!styleIds.length) {
     return Response.json(
       { error: { message: "At least one valid styleId is required" } },
-      { status: 400 }
+      { status: 400 },
     );
   }
 
@@ -313,20 +333,29 @@ export async function POST(request: NextRequest) {
       {
         error: { message: "OPENAI_API_KEY is not configured" },
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 
   const encoder = new TextEncoder();
   const upstreamAbortController = new AbortController();
-  const onAbort = () => upstreamAbortController.abort();
-  request.signal.addEventListener("abort", onAbort);
-  if (request.signal.aborted) onAbort();
 
   let writeQueue = Promise.resolve();
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      if (request.signal.aborted) {
+        controller.close();
+        return;
+      }
+      const onAbort = () => {
+        upstreamAbortController.abort();
+        controller.close();
+      };
+      request.signal.addEventListener("abort", onAbort, {
+        signal: upstreamAbortController.signal,
+      });
+
       const emit: EmitFn = async (event, data) => {
         if (upstreamAbortController.signal.aborted) return;
         const chunk = formatSseChunk(event, data);
@@ -345,9 +374,9 @@ export async function POST(request: NextRequest) {
             .map((id) => findPhotoboothStyle(id))
             .filter(
               (
-                style
+                style,
               ): style is NonNullable<ReturnType<typeof findPhotoboothStyle>> =>
-                Boolean(style)
+                Boolean(style),
             )
             .map((style) => ({
               id: style.id,
@@ -365,7 +394,7 @@ export async function POST(request: NextRequest) {
               imageDataUrl,
               apiKey,
               emit,
-              upstreamAbortController.signal
+              upstreamAbortController.signal,
             );
           } catch (error) {
             if (upstreamAbortController.signal.aborted || isAbortError(error)) {
@@ -410,7 +439,6 @@ export async function POST(request: NextRequest) {
     },
     cancel() {
       upstreamAbortController.abort();
-      request.signal.removeEventListener("abort", onAbort);
     },
   });
 
@@ -424,7 +452,10 @@ export async function POST(request: NextRequest) {
   });
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const rejection = validateApiRequest(request);
+  if (rejection) return rejection;
+
   return Response.json({
     styles: PHOTOBOOTH_STYLES.map(({ id, label, description }) => ({
       id,

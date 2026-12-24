@@ -1,5 +1,5 @@
-import { cn } from "@/lib/utils";
 import type { PhotoboothStyle } from "@/lib/photobooth-styles";
+import { cn } from "@/lib/utils";
 
 type StyleOptionCardProps = {
   compact?: boolean;
@@ -51,4 +51,3 @@ export const StyleOptionCard = ({
     ) : null}
   </div>
 );
-

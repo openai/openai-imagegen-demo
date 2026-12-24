@@ -1,12 +1,12 @@
 import { IMAGEGEN_API_ROUTE } from "@/lib/constants";
-import { parseSseChunk } from "@/lib/sse";
-import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
 import {
   DEFAULT_IMAGE_COMPLEXITY,
-  supportsImageComplexity,
   type ImageComplexity,
   type ImageModelId,
+  supportsImageComplexity,
 } from "@/lib/image-models";
+import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
+import { parseSseChunk } from "@/lib/sse";
 
 export interface HttpError<T = unknown> extends Error {
   status: number;
@@ -52,7 +52,7 @@ export interface StreamImagegenRequest {
   signal?: AbortSignal;
   onEvent: (
     eventName: ImagegenStreamEventName,
-    payload: Record<string, unknown>
+    payload: Record<string, unknown>,
   ) => void;
 }
 
@@ -162,7 +162,9 @@ export const streamImagegenStyles = async ({
     buffer += decoder.decode();
     const remaining = buffer.trim();
     if (remaining && dispatchChunk(remaining)) return;
-    throw new Error("Connection closed before generation finished. Please try again.");
+    throw new Error(
+      "Connection closed before generation finished. Please try again.",
+    );
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();

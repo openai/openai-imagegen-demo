@@ -1,5 +1,5 @@
-import { PHOTOBOOTH_STYLES } from "@/lib/photobooth-styles";
 import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
+import { PHOTOBOOTH_STYLES } from "@/lib/photobooth-styles";
 import type { ResultCard } from "@/types/photobooth";
 
 export const buildInitialResultCards = (
@@ -17,4 +17,3 @@ export const buildInitialResultCards = (
       error: null,
     };
   });
-

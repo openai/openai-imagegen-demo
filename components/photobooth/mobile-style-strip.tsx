@@ -1,6 +1,9 @@
-import { Button } from "@/components/ui/button";
+import {
+  ModelSelector,
+  type ModelSelectorProps,
+} from "@/components/photobooth/model-selector";
 import { StyleOptionsList } from "@/components/photobooth/style-options-list";
-import { ModelSelector, type ModelSelectorProps } from "@/components/photobooth/model-selector";
+import { Button } from "@/components/ui/button";
 import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
 
 type MobileStyleStripProps = ModelSelectorProps & {

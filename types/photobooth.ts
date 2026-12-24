@@ -1,5 +1,5 @@
-import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
 import type { ImageComplexity, ImageModelId } from "@/lib/image-models";
+import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
 
 export type SelectedImage = {
   dataUrl: string;

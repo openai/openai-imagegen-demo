@@ -10,7 +10,8 @@ export const readFileAsDataUrl = (file: File): Promise<string> =>
       reject(new Error("Unable to read image file."));
     };
 
-    reader.onerror = () => reject(reader.error || new Error("File read failed."));
+    reader.onerror = () =>
+      reject(reader.error || new Error("File read failed."));
     reader.readAsDataURL(file);
   });
 

@@ -1,8 +1,9 @@
 # ImageGen Photobooth Demo
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
-[![Next.js](https://img.shields.io/badge/Next.js-15-black)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://www.typescriptlang.org/)
+[![CI](https://github.com/openai/openai-imagegen-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/openai/openai-imagegen-demo/actions/workflows/ci.yml)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-blue)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4)](https://tailwindcss.com/)
 
 This repo contains a simple photobooth demo built with Next.js that lets you capture or upload a portrait and create multiple image styles using the [OpenAI Image API](https://developers.openai.com/api/reference/resources/images/methods/edit) in edit mode with selectable GPT Image 2.6 and 2.5 Sunburst and Flare models, plus GPT Image 2. GPT Image 2.5 Flare is the default model.
@@ -24,11 +25,15 @@ Learn more about image generation and see examples in our [dedicated guide](http
 ## Tech stack
 
 - Next.js (App Router)
-- TypeScript
+- Strict TypeScript and ES modules
+- Biome for formatting and linting
+- Node.js test runner and Playwright
 - Tailwind CSS + shadcn/ui primitives
 - OpenAI Image API (`/images/edits`)
 
 ## How to use
+
+Use Node.js 22.13 or newer and npm. Run `nvm use` in the checkout to select Node.js 24, the version used in CI.
 
 1. Clone the repository
 
@@ -50,7 +55,7 @@ Read our [quickstart](https://developers.openai.com/api/docs/quickstart) to lear
 4. Install dependencies
 
 ```bash
-npm install
+npm ci
 ```
 
 5. Start the dev server.
@@ -60,6 +65,22 @@ npm run dev
 ```
 
 The app should now be running at [http://localhost:3000](http://localhost:3000).
+
+## Checks and tests
+
+[GitHub Actions](./.github/workflows/ci.yml) runs the following checks on pull requests, merge queue entries, and pushes to `main`. You can run them locally after `npm ci`. The tests simulate image generation and need no OpenAI API key.
+
+```bash
+npm run format:check
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npx playwright install --only-shell chromium
+npm run test:e2e
+```
+
+Run `npm run format` to apply Biome's formatting fixes. The type check generates Next.js route types before running TypeScript. Playwright starts the production build on `127.0.0.1:3100`, so rebuild after changing the app. On Linux, add `--with-deps` to the Playwright install command if Chromium needs system libraries.
 
 ## Demo flow
 
@@ -84,6 +105,7 @@ The app should now be running at [http://localhost:3000](http://localhost:3000).
 - `app/page.tsx`: home flow composition (capture + style selection).
 - `app/results/page.tsx`: results flow composition (grid + modal).
 - `app/api/photobooth/route.ts`: streaming image generation route.
+- `lib/api-request.ts`: origin and content-type checks for the API route.
 - `components/photobooth/*`: reusable photobooth UI components.
 - `hooks/use-photobooth-capture.ts`: capture/upload/drag logic.
 - `hooks/use-photobooth-results.ts`: session + streaming results state.
@@ -91,6 +113,8 @@ The app should now be running at [http://localhost:3000](http://localhost:3000).
 - `lib/photobooth-styles.ts`: style catalog and prompts.
 - `lib/sse.ts`: shared SSE parser/formatter.
 - `services/imagegen-api.ts`: client-side streaming API integration.
+- `tests/photobooth.test.ts`: API, stream, and session tests.
+- `tests/e2e/`: Chromium and HTTP tests against the production server.
 
 ## Contributing
 

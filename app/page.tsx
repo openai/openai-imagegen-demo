@@ -5,34 +5,37 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CaptureStage } from "@/components/photobooth/capture-stage";
 import { DesktopStylePanel } from "@/components/photobooth/desktop-style-panel";
 import { MobileStyleStrip } from "@/components/photobooth/mobile-style-strip";
+import { usePhotoboothCapture } from "@/hooks/use-photobooth-capture";
 import {
   DEFAULT_SELECTED_STYLE_IDS,
   MAX_SELECTED_STYLES,
 } from "@/lib/constants";
-import { savePhotoboothRequest } from "@/lib/photobooth-session";
-import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
-import { usePhotoboothCapture } from "@/hooks/use-photobooth-capture";
 import {
   DEFAULT_IMAGE_COMPLEXITY,
   DEFAULT_IMAGE_MODEL,
-  isImageModelId,
-  supportsImageComplexity,
   type ImageComplexity,
   type ImageModelId,
+  isImageModelId,
+  supportsImageComplexity,
 } from "@/lib/image-models";
+import { savePhotoboothRequest } from "@/lib/photobooth-session";
+import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
 
 const MODEL_STORAGE_KEY = "photobooth-model";
 
 export default function HomePage() {
   const router = useRouter();
-  const [selectedModel, setSelectedModel] = useState<ImageModelId>(DEFAULT_IMAGE_MODEL);
-  const [selectedComplexity, setSelectedComplexity] = useState<ImageComplexity>(DEFAULT_IMAGE_COMPLEXITY);
+  const [selectedModel, setSelectedModel] =
+    useState<ImageModelId>(DEFAULT_IMAGE_MODEL);
+  const [selectedComplexity, setSelectedComplexity] = useState<ImageComplexity>(
+    DEFAULT_IMAGE_COMPLEXITY,
+  );
   const [selectedStyles, setSelectedStyles] = useState<PhotoboothStyleId[]>([
     ...DEFAULT_SELECTED_STYLE_IDS,
   ]);
   const {
     canvasRef,
-    cameraError,
+    captureError,
     cameraStream,
     fileInputRef,
     isDragActive,
@@ -43,11 +46,11 @@ export default function HomePage() {
     openUploadPicker,
     resetCapture,
     selectedImage,
+    setCaptureError,
     startCamera,
     takePhoto,
     videoRef,
   } = usePhotoboothCapture();
-  const [generationError, setGenerationError] = useState("");
 
   useEffect(() => {
     try {
@@ -67,13 +70,8 @@ export default function HomePage() {
     }
   }, []);
 
-  useEffect(() => {
-    setGenerationError("");
-  }, [selectedImage]);
-
   const onReset = useCallback(() => {
     resetCapture();
-    setGenerationError("");
     setSelectedStyles([...DEFAULT_SELECTED_STYLE_IDS]);
   }, [resetCapture]);
 
@@ -97,23 +95,30 @@ export default function HomePage() {
 
     const didSave = savePhotoboothRequest({
       model: selectedModel,
-      ...(supportsImageComplexity(selectedModel) ? { complexity: selectedComplexity } : {}),
+      ...(supportsImageComplexity(selectedModel)
+        ? { complexity: selectedComplexity }
+        : {}),
       imageDataUrl: selectedImage.dataUrl,
       styleIds: selectedStyles,
     });
 
     if (!didSave) {
-      setGenerationError(
+      setCaptureError(
         "This image is too large to prepare. Upload a smaller image.",
       );
       return;
     }
 
-    setGenerationError("");
+    setCaptureError("");
     router.push("/results");
-  }, [router, selectedImage, selectedStyles, selectedModel, selectedComplexity]);
-
-  const displayError = cameraError || generationError;
+  }, [
+    router,
+    selectedImage,
+    selectedStyles,
+    selectedModel,
+    selectedComplexity,
+    setCaptureError,
+  ]);
 
   return (
     <main className="min-h-dvh bg-background lg:h-dvh lg:overflow-hidden">
@@ -165,9 +170,9 @@ export default function HomePage() {
           onChange={onFileChange}
         />
 
-        {displayError ? (
+        {captureError ? (
           <p className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full bg-destructive/10 px-4 py-1.5 text-sm text-destructive">
-            {displayError}
+            {captureError}
           </p>
         ) : null}
       </div>
