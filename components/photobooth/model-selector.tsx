@@ -15,6 +15,7 @@ import {
   isImageModelId,
   supportsImageComplexity,
 } from "@/lib/image-models";
+import { ModelGuidance } from "./model-guidance";
 
 export type ModelSelectorProps = {
   selectedModel: ImageModelId;
@@ -62,6 +63,7 @@ export function ModelSelector({
             ))}
           </SelectContent>
         </Select>
+        <ModelGuidance model={selectedModel} />
       </div>
       {supportsImageComplexity(selectedModel) ? (
         <div className="flex flex-col gap-2">

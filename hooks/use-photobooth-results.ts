@@ -6,6 +6,7 @@ import {
   type PhotoboothStyleId,
 } from "@/lib/photobooth-styles";
 import {
+  ImagegenSessionError,
   type ImagegenStreamEventName,
   streamImagegenStyles,
 } from "@/services/imagegen-api";
@@ -21,6 +22,7 @@ export const usePhotoboothResults = () => {
     useState<PhotoboothRequestPayload | null>(null);
   const [cards, setCards] = useState<ResultCard[]>([]);
   const [error, setError] = useState("");
+  const [modelUnavailable, setModelUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const retryFailedStyles = () => {
@@ -61,6 +63,7 @@ export const usePhotoboothResults = () => {
         : freshCards;
     });
     setError("");
+    setModelUnavailable(false);
     setLoading(true);
 
     const applyEvent = (
@@ -68,17 +71,11 @@ export const usePhotoboothResults = () => {
       payload: Record<string, unknown>,
     ) => {
       if (controller.signal.aborted) return;
-      if (eventName === "session-error") {
-        const message =
-          typeof payload.message === "string"
-            ? payload.message
-            : "Streaming failed unexpectedly.";
-        setError(message);
-        return;
-      }
-
       const styleId = resolveStyleId(payload.styleId);
       if (!styleId) return;
+      if (eventName === "style-error" && payload.code === "model_unavailable") {
+        setModelUnavailable(true);
+      }
 
       setCards((previousCards) =>
         previousCards.map((card) => {
@@ -153,6 +150,10 @@ export const usePhotoboothResults = () => {
             ? "Connection lost while generating images. Check that the app is running, then retry the failed styles."
             : message || "Failed to generate styles. Retry the failed styles.";
         setError(failureMessage);
+        if (cause instanceof ImagegenSessionError) {
+          if (cause.code === "model_unavailable") setModelUnavailable(true);
+          failureMessage = "Generation stopped.";
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -180,6 +181,7 @@ export const usePhotoboothResults = () => {
     error,
     loading,
     retryFailedStyles,
+    modelUnavailable,
     model: requestData?.model ?? null,
   };
 };

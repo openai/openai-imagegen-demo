@@ -23,9 +23,3 @@ export type ResultCard = {
   finalImageUrl: string | null;
   error: string | null;
 };
-
-export type ResultPreviewState = {
-  label: string;
-  imageUrl: string;
-  styleId: PhotoboothStyleId;
-} | null;
