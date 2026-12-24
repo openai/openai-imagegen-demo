@@ -6,7 +6,7 @@ import {
   supportsImageComplexity,
 } from "@/lib/image-models";
 import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
-import { parseSseChunk } from "@/lib/sse";
+import { readSse } from "@/lib/sse";
 
 export interface HttpError<T = unknown> extends Error {
   status: number;
@@ -115,58 +115,42 @@ export const streamImagegenStyles = async ({
     return;
   }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const dispatchChunk = (chunk: string): boolean => {
-    const parsed = parseSseChunk(chunk);
-    if (!parsed || parsed.data === "[DONE]") return false;
-
+  for await (const { eventName, data } of readSse(response.body)) {
+    if (data === "[DONE]") break;
     let payload: Record<string, unknown>;
     try {
-      payload = JSON.parse(parsed.data) as Record<string, unknown>;
+      payload = JSON.parse(data);
     } catch {
-      payload = { message: parsed.data };
+      throw new Error("Invalid image generation event.");
     }
-
-    if (parsed.eventName === "session-error") {
-      throw new Error(
-        typeof payload.message === "string"
-          ? payload.message
-          : "Image generation failed.",
-      );
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("Invalid image generation event.");
     }
-    onEvent(parsed.eventName as ImagegenStreamEventName, payload);
-    return parsed.eventName === "session-complete";
-  };
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      buffer = buffer.replace(/\r/g, "");
-
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary !== -1) {
-        const chunk = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-
-        if (dispatchChunk(chunk)) return;
-
-        boundary = buffer.indexOf("\n\n");
-      }
+    if (
+      eventName === "style-final" &&
+      (typeof payload.imageDataUrl !== "string" || !payload.imageDataUrl)
+    ) {
+      throw new Error("Missing final image.");
     }
-
-    buffer += decoder.decode();
-    const remaining = buffer.trim();
-    if (remaining && dispatchChunk(remaining)) return;
-    throw new Error(
-      "Connection closed before generation finished. Please try again.",
-    );
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
+    if (eventName === "session-error") {
+      throw new ImagegenSessionError(payload);
+    }
+    onEvent(eventName as ImagegenStreamEventName, payload);
+    if (eventName === "session-complete") return;
   }
+  throw new Error(
+    "Connection closed before generation finished. Please try again.",
+  );
 };
+
+export class ImagegenSessionError extends Error {
+  readonly code?: string;
+  constructor(payload: Record<string, unknown>) {
+    super(
+      typeof payload.message === "string"
+        ? payload.message
+        : "Image generation failed.",
+    );
+    if (typeof payload.code === "string") this.code = payload.code;
+  }
+}

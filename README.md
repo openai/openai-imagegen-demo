@@ -87,10 +87,13 @@ Run `npm run format` to apply Biome's formatting fixes. The type check generates
 1. Start camera and capture an image of yourself, or upload an image with people on the home screen.
 2. Choose a model, set complexity if using GPT Image 2.6 (defaults to high), then select up to 4 styles from the style panel.
 3. Click `Generate Styles`.
-4. Wait for the images to be fully generated on the results screen.
-5. Click a result to preview it fullscreen.
-6. Download any generated style.
-7. Click `Create another set` to restart the flow.
+4. Open a preview as soon as the first draft appears. The preview updates as the image is generated.
+5. Download the final image or retry only the styles that failed.
+6. Click `Create another set` to restart the flow.
+
+When you select several styles, the first edit starts immediately. The rest start on the first preview, final image, or style-specific failure. If the first edit is still pending after five seconds, the other edits start too. When an HTTP error arrives before that deadline, the app allows up to one second to read its details. An early credential, model, or regional access denial stops the queued edits. A later denial can still affect requests that have already started.
+
+[GPT Image 2 is scheduled to retire on February 10, 2027](https://developers.openai.com/api/docs/deprecations#2026-11-10-gpt-image-2). Select GPT Image 2.6 Sunburst or Flare to migrate.
 
 ## Customization
 
@@ -111,9 +114,10 @@ Run `npm run format` to apply Biome's formatting fixes. The type check generates
 - `hooks/use-photobooth-results.ts`: session + streaming results state.
 - `lib/constants.ts`: centralized app constants.
 - `lib/photobooth-styles.ts`: style catalog and prompts.
-- `lib/sse.ts`: shared SSE parser/formatter.
+- `lib/sse.ts` reads and formats server-sent events for both the browser and the API route.
+- `lib/image-edit-error.ts` maps provider errors to safe messages and codes.
 - `services/imagegen-api.ts`: client-side streaming API integration.
-- `tests/photobooth.test.ts`: API, stream, and session tests.
+- `tests/*.test.ts` covers API requests, streaming, cancellation, and sessions.
 - `tests/e2e/`: Chromium and HTTP tests against the production server.
 
 ## Contributing

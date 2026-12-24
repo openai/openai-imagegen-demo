@@ -6,6 +6,7 @@ import {
   type PhotoboothStyleId,
 } from "@/lib/photobooth-styles";
 import {
+  ImagegenSessionError,
   type ImagegenStreamEventName,
   streamImagegenStyles,
 } from "@/services/imagegen-api";
@@ -49,6 +50,7 @@ export const usePhotoboothResults = () => {
     if (!requestData) return;
 
     const controller = new AbortController();
+    let failureCode: string | undefined;
     let failureMessage = "No final image received. Retry the failed styles.";
     setCards((previousCards) => {
       const freshCards = buildInitialResultCards(requestData.styleIds);
@@ -68,17 +70,8 @@ export const usePhotoboothResults = () => {
       payload: Record<string, unknown>,
     ) => {
       if (controller.signal.aborted) return;
-      if (eventName === "session-error") {
-        const message =
-          typeof payload.message === "string"
-            ? payload.message
-            : "Streaming failed unexpectedly.";
-        setError(message);
-        return;
-      }
-
       const styleId = resolveStyleId(payload.styleId);
-      if (!styleId) return;
+      if (!styleId || !requestData.styleIds.includes(styleId)) return;
 
       setCards((previousCards) =>
         previousCards.map((card) => {
@@ -122,6 +115,8 @@ export const usePhotoboothResults = () => {
             return {
               ...card,
               status: "error",
+              errorCode:
+                typeof payload.code === "string" ? payload.code : undefined,
               partialImageUrl: null,
               error:
                 typeof payload.message === "string"
@@ -153,6 +148,10 @@ export const usePhotoboothResults = () => {
             ? "Connection lost while generating images. Check that the app is running, then retry the failed styles."
             : message || "Failed to generate styles. Retry the failed styles.";
         setError(failureMessage);
+        if (cause instanceof ImagegenSessionError) {
+          failureCode = cause.code;
+          failureMessage = "Generation stopped.";
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -164,6 +163,7 @@ export const usePhotoboothResults = () => {
                     status: "error",
                     partialImageUrl: null,
                     error: failureMessage,
+                    errorCode: failureCode,
                   }
                 : card,
             ),
@@ -180,6 +180,9 @@ export const usePhotoboothResults = () => {
     error,
     loading,
     retryFailedStyles,
+    modelUnavailable: cards.some(
+      (card) => card.errorCode === "model_unavailable",
+    ),
     model: requestData?.model ?? null,
   };
 };
