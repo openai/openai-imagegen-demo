@@ -84,10 +84,15 @@ export const ResultImageCard = ({
         </div>
       </button>
 
-      <div className="flex items-center justify-between px-3 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-3">
         <p className="text-base font-medium">{card.label}</p>
         {canDownload ? (
-          <Button size="sm" variant="ghost" onClick={() => onDownload(card)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="max-w-full"
+            onClick={() => onDownload(card)}
+          >
             <Download data-icon="inline-start" />
             Download
           </Button>

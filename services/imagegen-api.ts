@@ -7,7 +7,7 @@ import {
   supportsImageComplexity,
 } from "@/lib/image-models";
 import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
-import { readSse } from "@/lib/sse";
+import { isEventStream, readSse } from "@/lib/sse";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && !!value && !Array.isArray(value);
@@ -98,12 +98,7 @@ export const streamImagegenStyles = async ({
     onEvent(name, payload);
   };
 
-  const contentType = response.headers
-    .get("content-type")
-    ?.split(";", 1)[0]
-    .trim()
-    .toLowerCase();
-  if (contentType !== "text/event-stream") {
+  if (!isEventStream(response)) {
     const payload: unknown = await response.json().catch(() => null);
     if (!isRecord(payload) || !Array.isArray(payload.results)) {
       throw new Error("Invalid image generation response.");

@@ -28,7 +28,7 @@ import {
   PHOTOBOOTH_STYLES,
   type PhotoboothStyleId,
 } from "@/lib/photobooth-styles";
-import { formatSseChunk, readSse } from "@/lib/sse";
+import { formatSseChunk, isEventStream, readSse } from "@/lib/sse";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -203,8 +203,7 @@ async function relayEdit(
   styleId: PhotoboothStyleId,
   emit: EmitFn,
 ) {
-  const contentType = response.headers.get("content-type") || "";
-  if (contentType.includes("text/event-stream") && response.body) {
+  if (isEventStream(response) && response.body) {
     return relayOpenAiStream(response.body, styleId, emit);
   }
 

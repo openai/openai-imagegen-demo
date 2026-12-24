@@ -286,3 +286,44 @@ for (const [input, output] of [
     );
   });
 }
+
+test("download controls fit narrow result cards", async ({ page }) => {
+  await stubEdits(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Watercolor/ }).click();
+  await page.locator('input[type="file"]').setInputFiles("public/icon.png");
+  await page.getByRole("button", { name: "Generate Styles" }).click();
+  await expect(page.getByRole("button", { name: "Download" })).toHaveCount(3);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  for (const [width, fontSize] of [
+    [768, 16],
+    [390, 16],
+    [320, 16],
+    [320, 32],
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = `${size}px`;
+    }, fontSize);
+    const clipped = await page
+      .getByRole("article")
+      .evaluateAll((cards) =>
+        [document.documentElement, ...cards]
+          .filter((element) => element.scrollWidth > element.clientWidth)
+          .map((element) =>
+            element === document.documentElement
+              ? "page"
+              : element.querySelector("p")?.textContent,
+          ),
+      );
+    expect
+      .soft(clipped, `Clipped at ${width}px with ${fontSize}px text`)
+      .toEqual([]);
+  }
+  const card = page.getByRole("article").filter({ hasText: "Watercolor" });
+  await checkDownload(
+    card.getByRole("button", { name: "Download" }),
+    "watercolor-portrait.png",
+    await readFile("public/icon.png"),
+  );
+});

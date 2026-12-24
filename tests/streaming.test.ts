@@ -84,6 +84,36 @@ test("SSE framing preserves UTF-8 and multiline data at every byte boundary", as
   }
 });
 
+test("upstream SSE media type ignores case, whitespace and parameters", async (t) => {
+  const partial = formatSseChunk("image_edit.partial_image", { b64_json: png });
+  const final = formatSseChunk("image_edit.completed", { b64_json: png });
+  mockEdits(
+    t,
+    () =>
+      new Response(partial + final, {
+        headers: { "Content-Type": "Text/Event-Stream ; Charset=UTF-8" },
+      }),
+  );
+  const body = await (await generate()).text();
+  assert.equal(body.match(/event: style-partial/g)?.length, styleIds.length);
+  assert.equal(body.match(/event: style-final/g)?.length, styleIds.length);
+});
+
+test("mentioning text/event-stream in a JSON parameter does not select SSE", async (t) => {
+  mockEdits(t, () =>
+    Response.json(
+      { data: [{ b64_json: png }] },
+      {
+        headers: {
+          "Content-Type": 'application/json; profile="text/event-stream"',
+        },
+      },
+    ),
+  );
+  const body = await (await generate()).text();
+  assert.equal(body.match(/event: style-final/g)?.length, styleIds.length);
+});
+
 for (const ending of ["\n", "\r\n", "\r"]) {
   test(`server and client handle bytewise ${JSON.stringify(ending)} events`, async (t) => {
     const partial = formatSseChunk("image_edit.partial_image", {
