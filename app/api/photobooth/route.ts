@@ -339,14 +339,23 @@ export async function POST(request: NextRequest) {
 
   const encoder = new TextEncoder();
   const upstreamAbortController = new AbortController();
-  const onAbort = () => upstreamAbortController.abort();
-  request.signal.addEventListener("abort", onAbort);
-  if (request.signal.aborted) onAbort();
 
   let writeQueue = Promise.resolve();
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      if (request.signal.aborted) {
+        controller.close();
+        return;
+      }
+      const onAbort = () => {
+        upstreamAbortController.abort();
+        controller.close();
+      };
+      request.signal.addEventListener("abort", onAbort, {
+        signal: upstreamAbortController.signal,
+      });
+
       const emit: EmitFn = async (event, data) => {
         if (upstreamAbortController.signal.aborted) return;
         const chunk = formatSseChunk(event, data);
@@ -430,7 +439,6 @@ export async function POST(request: NextRequest) {
     },
     cancel() {
       upstreamAbortController.abort();
-      request.signal.removeEventListener("abort", onAbort);
     },
   });
 

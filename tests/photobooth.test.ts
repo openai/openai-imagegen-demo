@@ -19,9 +19,10 @@ const complexityModels = [
   "gpt-image-2.6-flare",
 ] as const;
 const complexities = ["low", "medium", "high"] as const;
-const request = (body: unknown) =>
+const request = (body: unknown, signal?: AbortSignal) =>
   new NextRequest("http://localhost/api/photobooth", {
     method: "POST",
+    signal,
     headers: { origin: "http://localhost", "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -73,6 +74,46 @@ test("reject malformed request bodies and unrecognized models before calling Ope
     if (previous === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previous;
   }
+});
+
+test("disconnected requests close the stream and cancel outstanding edits", {
+  timeout: 5000,
+}, async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  });
+
+  const started = Promise.withResolvers<AbortSignal>();
+  const upstream = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: unknown, init?: RequestInit) => {
+      const signal = init?.signal;
+      assert.ok(signal);
+      started.resolve(signal);
+      return new Promise<Response>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    },
+  );
+  const payload = { imageDataUrl, styleIds };
+  const disconnected = await POST(request(payload, AbortSignal.abort()));
+  assert.equal(await disconnected.text(), "");
+  assert.equal(upstream.mock.callCount(), 0);
+
+  const client = new AbortController();
+  const response = await POST(request(payload, client.signal));
+  const signal = await started.promise;
+  client.abort();
+  assert.ok(signal.aborted);
+  const events = await response.text();
+  assert.match(events, /event: style-start/);
+  assert.doesNotMatch(events, /event: (style-error|session-complete)/);
 });
 
 test("route forwards each selected variant, defaults legacy requests, and detects incomplete upstream streams", async (t) => {

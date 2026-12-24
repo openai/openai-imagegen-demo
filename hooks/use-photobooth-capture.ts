@@ -3,10 +3,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { readFileAsDataUrl } from "@/lib/browser/file-utils";
 import type { SelectedImage } from "@/types/photobooth";
 
+type CameraRequest = { stream?: MediaStream };
+
+function stopTracks(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop();
+}
+
 export const usePhotoboothCapture = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraRequest = useRef<CameraRequest | null>(null);
 
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [selectedImage, setSelectedImage] = useState<SelectedImage | null>(
@@ -15,12 +22,13 @@ export const usePhotoboothCapture = () => {
   const [captureError, setCaptureError] = useState("");
   const [isDragActive, setDragActive] = useState(false);
 
-  useEffect(() => {
-    return () => {
-      if (!cameraStream) return;
-      for (const track of cameraStream.getTracks()) track.stop();
-    };
-  }, [cameraStream]);
+  const releaseCamera = useCallback(() => {
+    const stream = cameraRequest.current?.stream;
+    cameraRequest.current = null;
+    if (stream) stopTracks(stream);
+  }, []);
+
+  useEffect(() => releaseCamera, [releaseCamera]);
 
   useEffect(() => {
     if (!cameraStream || !videoRef.current) return;
@@ -41,8 +49,9 @@ export const usePhotoboothCapture = () => {
   }, [cameraStream]);
 
   const stopCamera = useCallback(() => {
+    releaseCamera();
     setCameraStream(null);
-  }, []);
+  }, [releaseCamera]);
 
   const resetCapture = useCallback(() => {
     setSelectedImage(null);
@@ -55,13 +64,23 @@ export const usePhotoboothCapture = () => {
     setSelectedImage(null);
     stopCamera();
 
+    const request: CameraRequest = {};
+    cameraRequest.current = request;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user" },
         audio: false,
       });
+      // A file upload, another camera request or navigation may have won the race.
+      if (cameraRequest.current !== request) {
+        stopTracks(stream);
+        return;
+      }
+      request.stream = stream;
       setCameraStream(stream);
     } catch {
+      if (cameraRequest.current !== request) return;
+      cameraRequest.current = null;
       setCaptureError("Camera access failed. You can still upload an image.");
     }
   }, [stopCamera]);

@@ -46,14 +46,11 @@ export function validateApiRequest(req: NextRequest): Response | null {
   }
 
   const incomingOrigin = req.headers.get("origin");
-  const isAllowedOrigin =
-    incomingOrigin !== null && allowedOrigins.has(incomingOrigin);
-  const isRefererAllowed = isAllowedReferer(
-    req.headers.get("referer"),
-    allowedOrigins,
-  );
-
-  if (!isAllowedOrigin && !isRefererAllowed) {
+  const allowed =
+    incomingOrigin === null
+      ? isAllowedReferer(req.headers.get("referer"), allowedOrigins)
+      : allowedOrigins.has(incomingOrigin);
+  if (!allowed) {
     return Response.json(
       { error: "Forbidden - invalid Origin/Referer" },
       { status: 403 },
@@ -61,8 +58,12 @@ export function validateApiRequest(req: NextRequest): Response | null {
   }
 
   if (req.method === "POST") {
-    const contentType = (req.headers.get("content-type") || "").toLowerCase();
-    if (!contentType.startsWith("application/json")) {
+    const mediaType = req.headers
+      .get("content-type")
+      ?.split(";", 1)[0]
+      .trim()
+      .toLowerCase();
+    if (mediaType !== "application/json") {
       return Response.json(
         { error: "Unsupported Media Type" },
         { status: 415 },

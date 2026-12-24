@@ -30,6 +30,33 @@ test("mobile capture releases the camera and resets the photo", async ({
   await expect(generate).toBeDisabled();
 });
 
+test("uploading while camera access is pending releases the late stream", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const pending = await page.evaluateHandle(() => {
+    const stream = document.createElement("canvas").captureStream();
+    const camera = Promise.withResolvers<MediaStream>();
+    const started = Promise.withResolvers<void>();
+    navigator.mediaDevices.getUserMedia = () => {
+      started.resolve();
+      return camera.promise;
+    };
+    return { camera, started, stream };
+  });
+  await page.getByRole("button", { name: "Start Camera" }).click();
+  await pending.evaluate(({ started }) => started.promise);
+  await page.locator('input[type="file"]').setInputFiles("public/icon.png");
+  await expect(page.getByAltText("Selected portrait")).toBeVisible();
+  await pending.evaluate(({ camera, stream }) => camera.resolve(stream));
+  await expect
+    .poll(() =>
+      pending.evaluate(({ stream }) => stream.getVideoTracks()[0].readyState),
+    )
+    .toBe("ended");
+  await expect(page.getByAltText("Selected portrait")).toBeVisible();
+});
+
 test("upload a photo, retry just the failed style and preview both results", async ({
   page,
 }) => {
@@ -78,13 +105,21 @@ test("upload a photo, retry just the failed style and preview both results", asy
   }
 
   for (const style of ["Knitted", "Digital Art"]) {
-    await page.getByRole("button", { name: `${style} result` }).click();
+    const preview = page.getByRole("button", { name: `${style} result` });
+    await preview.click();
     const dialog = page.getByRole("dialog", { name: `${style} preview` });
-    await expect(
-      dialog.getByRole("button", { name: "Download" }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "Download" }).click();
+    expect((await download).suggestedFilename()).toBe(
+      `${style.toLowerCase().replace(" ", "-")}-portrait.png`,
+    );
+    if (style === "Knitted") {
+      await page.keyboard.press("Escape");
+    } else {
+      await page.mouse.click(1, 1);
+    }
     await expect(dialog).toBeHidden();
+    await expect(preview).toBeFocused();
   }
 });
 
@@ -103,6 +138,24 @@ test("the API checks the request origin and media type before processing uploads
     data: "{}",
   });
   expect(unsupported.status()).toBe(415);
+  const conflicting = await request.post(endpoint, {
+    headers: {
+      origin: "https://unrelated.example",
+      referer: `${baseURL}/results`,
+    },
+    data: {},
+  });
+  expect(conflicting.status()).toBe(403);
+  const lookalike = await request.post(endpoint, {
+    headers: { origin: String(baseURL), "content-type": "application/jsonp" },
+    data: "{}",
+  });
+  expect(lookalike.status()).toBe(415);
+  const fallback = await request.get(endpoint, {
+    headers: { referer: `${baseURL}/results` },
+  });
+  expect(fallback.status()).toBe(200);
+  expect((await fallback.json()).styles[0]).not.toHaveProperty("prompt");
 });
 
 test("large uploads reach the API route intact", async ({
