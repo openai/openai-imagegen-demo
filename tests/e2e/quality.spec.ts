@@ -1,8 +1,9 @@
-import { expect, type Page, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { formatSseChunk } from "../../lib/sse";
 import type { PhotoboothRequestPayload } from "../../types/photobooth";
 
-async function stubEdits(page: Page) {
+async function stubEdits(page: Page, resultImage?: string) {
   const requests: PhotoboothRequestPayload[] = [];
   await page.route("**/api/photobooth", async (route) => {
     const request: PhotoboothRequestPayload = route.request().postDataJSON();
@@ -13,7 +14,7 @@ async function stubEdits(page: Page) {
         ...request.styleIds.map((styleId) =>
           formatSseChunk("style-final", {
             styleId,
-            imageDataUrl: request.imageDataUrl,
+            imageDataUrl: resultImage ?? request.imageDataUrl,
           }),
         ),
         formatSseChunk("session-complete", {}),
@@ -166,7 +167,7 @@ test("failed camera playback releases the live track and offers upload", async (
   await page.goto("/");
   const track = await page.evaluateHandle(() => {
     const stream = document.createElement("canvas").captureStream();
-    navigator.mediaDevices.getUserMedia = async () => stream;
+    MediaDevices.prototype.getUserMedia = async () => stream;
     HTMLVideoElement.prototype.play = async () => {
       throw new DOMException("Unable to play");
     };
@@ -226,31 +227,62 @@ test("rapid clicks and history navigation consume the request only once", async 
   expect(requests).toHaveLength(1);
 });
 
-for (const format of ["jpeg", "webp"]) {
-  test(`upload and download preserve the ${format} format`, async ({
+async function checkDownload(button: Locator, filename: string, bytes: Buffer) {
+  const [download] = await Promise.all([
+    button.page().waitForEvent("download"),
+    button.click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(filename);
+  expect(await readFile(await download.path())).toEqual(bytes);
+}
+
+async function imageDataUrl(page: Page, format: string) {
+  // Some browsers can decode WebP but cannot encode it with canvas.
+  if (format === "webp") {
+    return "data:image/webp;base64,UklGRkAAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAIAAAAAAFZQOCAYAAAAMAEAnQEqAQABAAFAJiWkAANwAP79NmgA";
+  }
+  return page.evaluate(
+    (type) => document.createElement("canvas").toDataURL(type),
+    `image/${format}`,
+  );
+}
+
+for (const [input, output] of [
+  ["png", "png"],
+  ["jpeg", "jpeg"],
+  ["webp", "webp"],
+  ["webp", "png"],
+  ["jpeg", "webp"],
+  ["png", "jpeg"],
+] as const) {
+  test(`card and preview download the exact ${output} result after a ${input} upload`, async ({
     page,
   }) => {
-    const requests = await stubEdits(page);
     await page.goto("/");
-    const mimeType = `image/${format}`;
-    // Some browsers can decode WebP but cannot encode it with canvas.
-    const data =
-      format === "webp"
-        ? "data:image/webp;base64,UklGRkAAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAIAAAAAAFZQOCAYAAAAMAEAnQEqAQABAAFAJiWkAANwAP79NmgA"
-        : await page.evaluate(() =>
-            document.createElement("canvas").toDataURL("image/jpeg"),
-          );
+    const photo = await imageDataUrl(page, input);
+    const result = await imageDataUrl(page, output);
+    const requests = await stubEdits(page, result);
     await page.locator('input[type="file"]').setInputFiles({
-      name: `photo.${format}`,
-      mimeType,
-      buffer: Buffer.from(data.split(",")[1], "base64"),
+      name: `photo.${input}`,
+      mimeType: `image/${input}`,
+      buffer: Buffer.from(photo.split(",")[1], "base64"),
     });
     await page.getByRole("button", { name: "Generate Styles" }).click();
-    const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download" }).first().click();
-    expect((await download).suggestedFilename()).toBe(
-      `knitted-portrait.${format}`,
+    const filename = `knitted-portrait.${output}`;
+    const bytes = Buffer.from(result.split(",")[1], "base64");
+    const card = page.getByRole("article").filter({ hasText: "Knitted" });
+    await checkDownload(
+      card.getByRole("button", { name: "Download" }),
+      filename,
+      bytes,
     );
-    expect(requests[0].imageDataUrl).toBe(data);
+    expect(requests[0].imageDataUrl).toBe(photo);
+    await card.getByRole("button", { name: "Knitted result" }).click();
+    const preview = page.getByRole("dialog", { name: "Knitted preview" });
+    await checkDownload(
+      preview.getByRole("button", { name: "Download" }),
+      filename,
+      bytes,
+    );
   });
 }
