@@ -17,6 +17,23 @@ export const usePhotoboothResults = () => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
+  const imageFailed = (failedCard: ResultCard) => {
+    setCards((current) =>
+      current.map((card) => {
+        // A newer preview or final may already have replaced this image.
+        if (card !== failedCard) return card;
+        if (card.status !== "done") return { ...card, partialImageUrl: null };
+        return {
+          ...card,
+          status: "error",
+          finalImageUrl: null,
+          partialImageUrl: null,
+          error: "Unable to display the final image. Retry this style.",
+        };
+      }),
+    );
+  };
+
   const retryFailedStyles = () => {
     if (loading || !requestData) return;
     const styleIds = cards
@@ -170,6 +187,7 @@ export const usePhotoboothResults = () => {
     error,
     loading,
     retryFailedStyles,
+    imageFailed,
     modelUnavailable: cards.some(
       (card) => card.errorCode === "model_unavailable",
     ),

@@ -100,15 +100,14 @@ async function readJsonPayload(
   }
 }
 
-function toDataUrl(base64: string, outputFormat?: unknown): string {
+function toDataUrl(base64: string, outputFormat?: unknown) {
   const format =
     typeof outputFormat === "string" && outputFormat.trim()
       ? outputFormat.trim().toLowerCase()
       : "png";
   const normalized = format === "jpg" ? "jpeg" : format;
   const url = `data:image/${normalized};base64,${base64}`;
-  if (!isImageDataUrl(url)) throw new ImageEditError("failed");
-  return url;
+  return isImageDataUrl(url) ? url : null;
 }
 
 async function relayOpenAiStream(
@@ -132,19 +131,20 @@ async function relayOpenAiStream(
     const b64 = payload.b64_json;
     if (typeof b64 !== "string" || !b64) continue;
     if (eventType === "image_edit.partial_image") {
+      const imageDataUrl = toDataUrl(b64, payload.output_format);
+      if (!imageDataUrl) continue;
       emit("style-partial", {
         styleId,
-        imageDataUrl: toDataUrl(b64, payload.output_format),
+        imageDataUrl,
         partialIndex:
           typeof payload.partial_image_index === "number"
             ? payload.partial_image_index
             : null,
       });
     } else if (eventType === "image_edit.completed") {
-      emit("style-final", {
-        styleId,
-        imageDataUrl: toDataUrl(b64, payload.output_format),
-      });
+      const imageDataUrl = toDataUrl(b64, payload.output_format);
+      if (!imageDataUrl) throw new ImageEditError("failed");
+      emit("style-final", { styleId, imageDataUrl });
       return;
     }
   }
@@ -189,6 +189,9 @@ function createEditRequest(
         size: OPENAI_IMAGE_SIZE,
         quality: OPENAI_IMAGE_QUALITY,
         output_format: OPENAI_IMAGE_OUTPUT_FORMAT,
+        // Each portrait is a standalone edit. Sunburst can save eligible
+        // JSON edits by default for continuation via previous_request_id.
+        store: false,
         stream: true,
         partial_images: OPENAI_IMAGE_PARTIAL_IMAGES,
       }),
@@ -216,13 +219,12 @@ async function relayEdit(
   if (typeof first?.b64_json !== "string" || !first.b64_json) {
     throw new ImageEditError("failed");
   }
-  emit("style-final", {
-    styleId,
-    imageDataUrl: toDataUrl(
-      first.b64_json,
-      first.output_format ?? payload.output_format,
-    ),
-  });
+  const imageDataUrl = toDataUrl(
+    first.b64_json,
+    first.output_format ?? payload.output_format,
+  );
+  if (!imageDataUrl) throw new ImageEditError("failed");
+  emit("style-final", { styleId, imageDataUrl });
 }
 
 // Use the first requested edit to detect shared access failures. A slow first

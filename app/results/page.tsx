@@ -12,8 +12,15 @@ import type { ResultCard } from "@/types/photobooth";
 
 export default function ResultsPage() {
   const router = useRouter();
-  const { cards, error, loading, model, modelUnavailable, retryFailedStyles } =
-    usePhotoboothResults();
+  const {
+    cards,
+    error,
+    imageFailed,
+    loading,
+    model,
+    modelUnavailable,
+    retryFailedStyles,
+  } = usePhotoboothResults();
   const [previewId, setPreviewId] = useState<ResultCard["styleId"] | null>(
     null,
   );
@@ -65,6 +72,7 @@ export default function ResultsPage() {
                   >
                     <ResultImageCard
                       card={card}
+                      onImageError={imageFailed}
                       onDownload={handleDownloadResult}
                       onOpenPreview={(card) => setPreviewId(card.styleId)}
                     />

@@ -91,6 +91,12 @@ export default function HomePage() {
   const canContinue =
     Boolean(selectedImage) && selectedStyles.length > 0 && !navigating;
 
+  // If navigation was interrupted and this page stayed mounted, discard
+  // the unconsumed request so a new selection can be submitted.
+  useEffect(() => {
+    if (!navigating) pendingRequest.current = null;
+  }, [navigating, pendingRequest]);
+
   const onGenerate = () => {
     if (!selectedImage || !canContinue || pendingRequest.current) return;
 
@@ -107,7 +113,11 @@ export default function HomePage() {
   };
 
   return (
-    <main className="min-h-dvh bg-background lg:h-dvh lg:overflow-hidden">
+    <main
+      inert={navigating}
+      aria-busy={navigating}
+      className="min-h-dvh bg-background lg:h-dvh lg:overflow-hidden"
+    >
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.17),transparent_40%),radial-gradient(circle_at_bottom_right,rgba(148,163,184,0.16),transparent_50%)]" />
 
       <div className="relative flex min-h-dvh w-full flex-col gap-3 p-3 md:p-4 lg:h-full lg:flex-row">

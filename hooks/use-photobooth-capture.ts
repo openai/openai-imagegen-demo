@@ -126,6 +126,8 @@ export const usePhotoboothCapture = () => {
     context.restore();
 
     const dataUrl = canvas.toDataURL("image/png");
+    // The data URL is the only copy needed after capture.
+    canvas.width = 0;
     if (dataUrl.length > MAX_IMAGE_URL_LENGTH || !isImageDataUrl(dataUrl)) {
       setCaptureError(
         "Unable to prepare the photo. Try uploading a smaller image.",

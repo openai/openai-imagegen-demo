@@ -116,7 +116,7 @@ test("unsupported and corrupt uploads cannot enable generation", async ({
   for (const [name, mimeType, message] of [
     ["vector.svg", "image/svg+xml", /PNG, JPEG or WebP/],
     ["broken.png", "image/png", /Unable to read/],
-  ]) {
+  ] as const) {
     await input.setInputFiles({
       name,
       mimeType,
@@ -203,3 +203,54 @@ test("old stored portraits are removed without starting a new generation", async
   ).toBeNull();
   expect(requests).toHaveLength(0);
 });
+
+test("rapid clicks and history navigation consume the request only once", async ({
+  page,
+}) => {
+  const requests = await stubEdits(page);
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles("public/icon.png");
+  const generate = page.getByRole("button", { name: "Generate Styles" });
+  await expect(generate).toBeEnabled();
+  await generate.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(page.getByAltText("Knitted result")).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByRole("button", { name: "Upload Photo" }),
+  ).toBeVisible();
+  await page.goForward();
+  await expect(page.getByText(/start from the home page/i)).toBeVisible();
+  expect(requests).toHaveLength(1);
+});
+
+for (const format of ["jpeg", "webp"]) {
+  test(`upload and download preserve the ${format} format`, async ({
+    page,
+  }) => {
+    const requests = await stubEdits(page);
+    await page.goto("/");
+    const mimeType = `image/${format}`;
+    // Some browsers can decode WebP but cannot encode it with canvas.
+    const data =
+      format === "webp"
+        ? "data:image/webp;base64,UklGRkAAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAIAAAAAAFZQOCAYAAAAMAEAnQEqAQABAAFAJiWkAANwAP79NmgA"
+        : await page.evaluate(() =>
+            document.createElement("canvas").toDataURL("image/jpeg"),
+          );
+    await page.locator('input[type="file"]').setInputFiles({
+      name: `photo.${format}`,
+      mimeType,
+      buffer: Buffer.from(data.split(",")[1], "base64"),
+    });
+    await page.getByRole("button", { name: "Generate Styles" }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download" }).first().click();
+    expect((await download).suggestedFilename()).toBe(
+      `knitted-portrait.${format}`,
+    );
+    expect(requests[0].imageDataUrl).toBe(data);
+  });
+}

@@ -140,6 +140,12 @@ test("route forwards each selected variant, defaults legacy requests, and detect
       const response = await POST(request({ imageDataUrl, styleIds, model }));
       const events = await response.text();
       assert.equal(upstreamBody.model, model ?? DEFAULT_IMAGE_MODEL);
+      assert.equal(upstreamBody.store, false);
+      assert.equal(upstreamBody.stream, true);
+      assert.equal(upstreamBody.partial_images, 2);
+      assert.equal(upstreamBody.output_format, "png");
+      assert.equal(upstreamBody.quality, "high");
+      assert.equal(upstreamBody.size, "1024x1536");
       if (
         model === undefined ||
         complexityModels.some((entry) => entry === model)
@@ -401,11 +407,16 @@ test("configured origins allow paths and reject credentials, invalid hosts and o
   process.env.NEXT_PUBLIC_APP_URL = "https://demo.example/booth/";
   const check = async (headers: Record<string, string>, expected: number) => {
     const response = await GET(
-      new NextRequest("http://localhost/api/photobooth", { headers }),
+      new NextRequest("http://localhost:3100/api/photobooth", { headers }),
     );
     assert.equal(response.status, expected);
   };
   await check({ origin: "https://demo.example" }, 200);
+  await check({ origin: "http://localhost:8081", host: "localhost:8081" }, 403);
+  await check(
+    { origin: "http://example.invalid", host: "example.invalid" },
+    403,
+  );
   await check({ origin: "null", referer: "https://demo.example/results" }, 403);
   await check({ referer: "https://user@demo.example/results" }, 403);
   await check({ referer: "blob:https://demo.example/portrait" }, 403);
@@ -446,8 +457,10 @@ test("reject spoofed formats, broken encoding and oversized image URLs before ge
 test("chunked uploads over the body limit cancel the reader before EOF", async () => {
   let cancelled = false;
   const chunk = new Uint8Array(1024 * 1024).fill(32);
+  let remaining = 23;
   const body = new ReadableStream({
     pull(controller) {
+      if (!remaining--) return controller.close();
       controller.enqueue(chunk);
     },
     cancel() {

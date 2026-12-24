@@ -16,14 +16,25 @@ function webOrigin(value: string | null | undefined) {
   }
 }
 
+const localHosts = new Set([
+  "localhost",
+  "127.0.0.1",
+  "[::1]",
+  "0.0.0.0",
+  "[::]",
+]);
+
 // Validate in the route so Next.js Proxy doesn't buffer and truncate large uploads.
 export function validateApiRequest(req: NextRequest): Response | null {
-  const allowedOrigins = new Set([req.nextUrl.origin]);
+  const allowedOrigins = new Set<string>();
   const appOrigin = webOrigin(process.env.NEXT_PUBLIC_APP_URL);
   const deployment = process.env.VERCEL_URL;
   const deploymentOrigin = deployment && webOrigin(`https://${deployment}`);
   if (appOrigin) allowedOrigins.add(appOrigin);
   if (deploymentOrigin) allowedOrigins.add(deploymentOrigin);
+  const local = localHosts.has(req.nextUrl.hostname);
+  if (local || !allowedOrigins.size) allowedOrigins.add(req.nextUrl.origin);
+
   // Next.js may normalize a loopback request URL to localhost. Preserve the
   // actual browser-facing host so requests from 127.0.0.1 remain same-origin.
   const host = req.headers.get("host");
@@ -32,7 +43,14 @@ export function validateApiRequest(req: NextRequest): Response | null {
     if (!origin || /[\\/@?#,\s]/.test(host)) {
       return Response.json({ error: "Invalid Host header" }, { status: 400 });
     }
-    allowedOrigins.add(origin);
+    const alias = new URL(origin);
+    if (
+      local &&
+      localHosts.has(alias.hostname) &&
+      alias.port === req.nextUrl.port
+    ) {
+      allowedOrigins.add(origin);
+    }
   }
 
   const source =

@@ -68,7 +68,7 @@ npm run dev
 
 The app should now be running at [http://localhost:3000](http://localhost:3000).
 
-Keep the API key on the server. The demo checks browser origins but has no user authentication or per-user spending limits. Add access and rate controls before exposing it publicly. If you set `OPENAI_BASE_URL`, use the final trusted API endpoint because edit requests reject redirects.
+Keep the API key on the server. The demo checks browser origins but has no user authentication or per-user spending limits. Add access and rate controls before exposing it publicly. For a reverse proxy, set `NEXT_PUBLIC_APP_URL` to the browser-facing origin. If you set `OPENAI_BASE_URL`, use the final trusted API endpoint because edit requests reject redirects.
 
 ## Checks and tests
 
@@ -95,7 +95,7 @@ Run `npm run format` to apply Biome's formatting fixes. The type check generates
 5. Download the final image or retry only the styles that failed.
 6. Click `Create another set` to restart the flow.
 
-Each style starts a separate billable edit. The photo passes to the results page in memory and stays available for retries while that page is open. Download your results before leaving. Reloading or reopening the page clears the session and will not start another edit.
+Each style starts a separate billable edit. The photo passes to the results page in memory and stays available for retries while that page is open. The server sends `store: false` to opt out of [saved edits](https://developers.openai.com/api/reference/resources/images/methods/edit). Other API data retention policies still apply. Download your results before leaving. Reloading or reopening the page clears the session and will not start another edit.
 
 When you select several styles, the first edit starts immediately. The rest start on the first preview, final image, or style-specific failure. If the first edit is still pending after five seconds, the other edits start too. When an HTTP error arrives before that deadline, the app allows up to one second to read its details. An early credential, model, or regional access denial stops the queued edits. A later denial can still affect requests that have already started.
 

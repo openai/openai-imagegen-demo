@@ -462,3 +462,16 @@ for (const transport of ["SSE", "JSON"]) {
     ]);
   });
 }
+
+test("malformed upstream previews do not hide a valid final image", async (t) => {
+  const preview = formatSseChunk("image_edit.partial_image", {
+    b64_json: "not-an-image",
+  });
+  const final = formatSseChunk("image_edit.completed", { b64_json: png });
+  mockEdits(t, () => new Response(preview + final, { headers }));
+  const response = await generate();
+  assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+  const events = await response.text();
+  assert.doesNotMatch(events, /style-error|style-partial/);
+  assert.equal(events.match(/event: style-final/g)?.length, styleIds.length);
+});
