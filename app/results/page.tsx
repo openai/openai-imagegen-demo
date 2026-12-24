@@ -7,15 +7,20 @@ import { ResultImageCard } from "@/components/photobooth/result-image-card";
 import { ResultPreviewModal } from "@/components/photobooth/result-preview-modal";
 import { Button } from "@/components/ui/button";
 import { usePhotoboothResults } from "@/hooks/use-photobooth-results";
-import { downloadUrl } from "@/lib/browser/file-utils";
-import { IMAGE_MODELS } from "@/lib/image-models";
-import { clearPhotoboothRequest } from "@/lib/photobooth-session";
+import { downloadImage } from "@/lib/browser/file-utils";
 import type { ResultCard } from "@/types/photobooth";
 
 export default function ResultsPage() {
   const router = useRouter();
-  const { cards, error, loading, model, modelUnavailable, retryFailedStyles } =
-    usePhotoboothResults();
+  const {
+    cards,
+    error,
+    imageFailed,
+    loading,
+    model,
+    modelUnavailable,
+    retryFailedStyles,
+  } = usePhotoboothResults();
   const [previewId, setPreviewId] = useState<ResultCard["styleId"] | null>(
     null,
   );
@@ -26,7 +31,7 @@ export default function ResultsPage() {
   const handleDownloadResult = (card: ResultCard) => {
     if (card.status !== "done" || !card.finalImageUrl) return;
 
-    downloadUrl(card.finalImageUrl, `${card.styleId}-portrait.png`);
+    downloadImage(card.finalImageUrl, `${card.styleId}-portrait`);
   };
 
   return (
@@ -35,9 +40,7 @@ export default function ResultsPage() {
 
       <div className="relative mx-auto flex min-h-screen w-full max-w-[1700px] flex-col p-4 md:p-8">
         {model ? (
-          <p className="text-center text-sm text-muted-foreground">
-            {IMAGE_MODELS.find((option) => option.id === model)?.label}
-          </p>
+          <p className="text-center text-sm text-muted-foreground">{model}</p>
         ) : null}
         {showCenteredErrorState ? (
           <div className="flex flex-1 items-center justify-center">
@@ -69,6 +72,7 @@ export default function ResultsPage() {
                   >
                     <ResultImageCard
                       card={card}
+                      onImageError={imageFailed}
                       onDownload={handleDownloadResult}
                       onOpenPreview={(card) => setPreviewId(card.styleId)}
                     />
@@ -98,10 +102,7 @@ export default function ResultsPage() {
           ) : null}
           <Button
             className="h-11 rounded-xl bg-black px-5 text-base text-white hover:bg-black/90"
-            onClick={() => {
-              clearPhotoboothRequest();
-              router.push("/");
-            }}
+            onClick={() => router.push("/")}
           >
             Create another set
           </Button>

@@ -7,6 +7,7 @@ import {
   OPENAI_IMAGE_QUALITY,
   OPENAI_IMAGE_SIZE,
 } from "@/lib/constants";
+import { isImageDataUrl, MAX_IMAGE_URL_LENGTH } from "@/lib/image-data";
 import {
   editError,
   ImageEditError,
@@ -47,19 +48,36 @@ type StreamPayload = Record<string, unknown>;
 type ValidationResult<T> =
   { ok: true; value: T } | { ok: false; message: string; status: number };
 
-function isImageDataUrl(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.startsWith("data:image/") &&
-    value.includes(";base64,")
-  );
-}
+// Allow room for style IDs and request metadata alongside one image URL.
+// Count bytes while reading as chunked requests need not declare their size.
+const MAX_BODY_BYTES = MAX_IMAGE_URL_LENGTH + 64 * 1024;
+const tooLarge = {
+  ok: false,
+  message: "Photo is too large. Choose an image under 15 MiB.",
+  status: 413,
+} as const;
 
 async function readJsonPayload(
   request: NextRequest,
 ): Promise<ValidationResult<RequestPayload>> {
+  const reader = request.body?.getReader();
   try {
-    const value: unknown = await request.json();
+    if (!reader)
+      return { ok: false, message: "Missing request body", status: 400 };
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let text = "";
+    let bytes = 0;
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > MAX_BODY_BYTES) {
+        void reader.cancel().catch(() => {});
+        return tooLarge;
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    const value: unknown = JSON.parse(text + decoder.decode());
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       return {
         ok: false,
@@ -77,22 +95,19 @@ async function readJsonPayload(
       message: "Invalid request body",
       status: 400,
     };
+  } finally {
+    reader?.releaseLock();
   }
 }
 
-function toDataUrl(base64: string, outputFormat?: unknown): string {
+function toDataUrl(base64: string, outputFormat?: unknown) {
   const format =
     typeof outputFormat === "string" && outputFormat.trim()
       ? outputFormat.trim().toLowerCase()
       : "png";
   const normalized = format === "jpg" ? "jpeg" : format;
-  if (
-    !["png", "jpeg", "webp"].includes(normalized) ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)
-  ) {
-    throw new ImageEditError("failed");
-  }
-  return `data:image/${normalized};base64,${base64}`;
+  const url = `data:image/${normalized};base64,${base64}`;
+  return isImageDataUrl(url) ? url : null;
 }
 
 async function relayOpenAiStream(
@@ -116,19 +131,20 @@ async function relayOpenAiStream(
     const b64 = payload.b64_json;
     if (typeof b64 !== "string" || !b64) continue;
     if (eventType === "image_edit.partial_image") {
+      const imageDataUrl = toDataUrl(b64, payload.output_format);
+      if (!imageDataUrl) continue;
       emit("style-partial", {
         styleId,
-        imageDataUrl: toDataUrl(b64, payload.output_format),
+        imageDataUrl,
         partialIndex:
           typeof payload.partial_image_index === "number"
             ? payload.partial_image_index
             : null,
       });
     } else if (eventType === "image_edit.completed") {
-      emit("style-final", {
-        styleId,
-        imageDataUrl: toDataUrl(b64, payload.output_format),
-      });
+      const imageDataUrl = toDataUrl(b64, payload.output_format);
+      if (!imageDataUrl) throw new ImageEditError("failed");
+      emit("style-final", { styleId, imageDataUrl });
       return;
     }
   }
@@ -162,6 +178,7 @@ function createEditRequest(
   return (prompt: string) =>
     fetch(endpoint, {
       method: "POST",
+      redirect: "error",
       headers,
       signal: AbortSignal.any([signal, AbortSignal.timeout(240_000)]),
       body: JSON.stringify({
@@ -172,6 +189,9 @@ function createEditRequest(
         size: OPENAI_IMAGE_SIZE,
         quality: OPENAI_IMAGE_QUALITY,
         output_format: OPENAI_IMAGE_OUTPUT_FORMAT,
+        // Each portrait is a standalone edit. Sunburst can save eligible
+        // JSON edits by default for continuation via previous_request_id.
+        store: false,
         stream: true,
         partial_images: OPENAI_IMAGE_PARTIAL_IMAGES,
       }),
@@ -191,6 +211,7 @@ async function relayEdit(
   const payload = (await response.json()) as {
     type?: unknown;
     error?: unknown;
+    output_format?: unknown;
     data?: Array<{ b64_json?: string; output_format?: string }>;
   };
   if (payload.error || payload.type === "error") throw editError(payload);
@@ -198,10 +219,12 @@ async function relayEdit(
   if (typeof first?.b64_json !== "string" || !first.b64_json) {
     throw new ImageEditError("failed");
   }
-  emit("style-final", {
-    styleId,
-    imageDataUrl: toDataUrl(first.b64_json, first.output_format),
-  });
+  const imageDataUrl = toDataUrl(
+    first.b64_json,
+    first.output_format ?? payload.output_format,
+  );
+  if (!imageDataUrl) throw new ImageEditError("failed");
+  emit("style-final", { styleId, imageDataUrl });
 }
 
 // Use the first requested edit to detect shared access failures. A slow first
@@ -296,11 +319,20 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if (
+    typeof payload.imageDataUrl === "string" &&
+    payload.imageDataUrl.length > MAX_IMAGE_URL_LENGTH
+  ) {
+    return Response.json(
+      { error: { message: tooLarge.message } },
+      { status: tooLarge.status },
+    );
+  }
   if (!isImageDataUrl(payload.imageDataUrl)) {
     return Response.json(
       {
         error: {
-          message: "imageDataUrl must be a valid base64 image data URL",
+          message: "imageDataUrl must be a base64 PNG, JPEG or WebP image",
         },
       },
       { status: 400 },
@@ -396,7 +428,7 @@ export async function POST(request: NextRequest) {
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "no-store, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     },

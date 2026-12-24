@@ -1,10 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePendingRequest } from "@/components/photobooth/pending-request";
 import { buildInitialResultCards } from "@/lib/photobooth-results";
-import { loadPhotoboothRequest } from "@/lib/photobooth-session";
-import {
-  findPhotoboothStyle,
-  type PhotoboothStyleId,
-} from "@/lib/photobooth-styles";
 import {
   ImagegenSessionError,
   type ImagegenStreamEventName,
@@ -12,17 +8,31 @@ import {
 } from "@/services/imagegen-api";
 import type { PhotoboothRequestPayload, ResultCard } from "@/types/photobooth";
 
-const resolveStyleId = (value: unknown): PhotoboothStyleId | null => {
-  if (typeof value !== "string") return null;
-  return findPhotoboothStyle(value)?.id ?? null;
-};
-
 export const usePhotoboothResults = () => {
+  const pendingRequest = usePendingRequest();
+  const initialized = useRef(false);
   const [requestData, setRequestData] =
     useState<PhotoboothRequestPayload | null>(null);
   const [cards, setCards] = useState<ResultCard[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+
+  const imageFailed = (failedCard: ResultCard) => {
+    setCards((current) =>
+      current.map((card) => {
+        // A newer preview or final may already have replaced this image.
+        if (card !== failedCard) return card;
+        if (card.status !== "done") return { ...card, partialImageUrl: null };
+        return {
+          ...card,
+          status: "error",
+          finalImageUrl: null,
+          partialImageUrl: null,
+          error: "Unable to display the final image. Retry this style.",
+        };
+      }),
+    );
+  };
 
   const retryFailedStyles = () => {
     if (loading || !requestData) return;
@@ -35,16 +45,18 @@ export const usePhotoboothResults = () => {
   };
 
   useEffect(() => {
-    const request = loadPhotoboothRequest();
+    if (initialized.current) return;
+    initialized.current = true;
+    const request = pendingRequest.current;
+    pendingRequest.current = null;
     if (!request) {
-      setError("No valid photo session found. Start from the home page.");
+      setError("There is no pending photo. Start from the home page.");
       setLoading(false);
       return;
     }
 
     setRequestData(request);
-    setCards(buildInitialResultCards(request.styleIds));
-  }, []);
+  }, [pendingRequest]);
 
   useEffect(() => {
     if (!requestData) return;
@@ -70,12 +82,12 @@ export const usePhotoboothResults = () => {
       payload: Record<string, unknown>,
     ) => {
       if (controller.signal.aborted) return;
-      const styleId = resolveStyleId(payload.styleId);
-      if (!styleId || !requestData.styleIds.includes(styleId)) return;
+      const { styleId, imageDataUrl } = payload;
+      if (!eventName.startsWith("style-")) return;
 
       setCards((previousCards) =>
         previousCards.map((card) => {
-          if (card.styleId !== styleId || card.status === "done") return card;
+          if (card.styleId !== styleId) return card;
 
           if (eventName === "style-start") {
             return {
@@ -85,11 +97,10 @@ export const usePhotoboothResults = () => {
             };
           }
 
-          if (eventName === "style-partial") {
-            const imageDataUrl =
-              typeof payload.imageDataUrl === "string"
-                ? payload.imageDataUrl
-                : card.partialImageUrl;
+          if (
+            eventName === "style-partial" &&
+            typeof imageDataUrl === "string"
+          ) {
             return {
               ...card,
               status: "streaming",
@@ -97,11 +108,7 @@ export const usePhotoboothResults = () => {
             };
           }
 
-          if (eventName === "style-final") {
-            const imageDataUrl =
-              typeof payload.imageDataUrl === "string"
-                ? payload.imageDataUrl
-                : card.finalImageUrl;
+          if (eventName === "style-final" && typeof imageDataUrl === "string") {
             return {
               ...card,
               status: "done",
@@ -180,6 +187,7 @@ export const usePhotoboothResults = () => {
     error,
     loading,
     retryFailedStyles,
+    imageFailed,
     modelUnavailable: cards.some(
       (card) => card.errorCode === "model_unavailable",
     ),

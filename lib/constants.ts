@@ -2,8 +2,6 @@ import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
 
 export const APP_NAME = "Photobooth ImageGen Demo";
 
-export const PHOTOBOOTH_SESSION_STORAGE_KEY = "photobooth.request";
-
 export const MAX_SELECTED_STYLES = 4;
 
 export const STYLE_LIMIT_TOOLTIP = "You can select up to 4 styles at a time";

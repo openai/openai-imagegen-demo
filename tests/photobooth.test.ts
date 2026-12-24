@@ -3,16 +3,15 @@ import { test } from "node:test";
 import { NextRequest } from "next/server";
 import { GET, POST } from "../app/api/photobooth/route";
 import { DEFAULT_IMAGE_MODEL, IMAGE_MODELS } from "../lib/image-models";
-import {
-  clearPhotoboothRequest,
-  loadPhotoboothRequest,
-  savePhotoboothRequest,
-} from "../lib/photobooth-session";
 import { normalizePhotoboothStyleIds } from "../lib/photobooth-style-utils";
 import { formatSseChunk } from "../lib/sse";
 import { streamImagegenStyles } from "../services/imagegen-api";
+import {
+  imageDataUrl,
+  largeImage as makeLargeImage,
+  png,
+} from "./image-fixture";
 
-const imageDataUrl = "data:image/png;base64,aGVsbG8=";
 const styleIds = ["knitted"] as const;
 const complexityModels = [
   "gpt-image-2.6-sunburst",
@@ -61,7 +60,7 @@ test("reject malformed request bodies and unrecognized models before calling Ope
       assert.equal(response.status, 400);
       assert.ok((await response.json()).error.message);
     }
-    for (const model of complexityModels) {
+    for (const model of [...complexityModels, undefined]) {
       for (const complexity of ["auto", "invalid", null, 1, {}, []]) {
         const response = await POST(
           request({ imageDataUrl, styleIds, model, complexity }),
@@ -128,9 +127,9 @@ test("route forwards each selected variant, defaults legacy requests, and detect
       upstreamBody = JSON.parse(String(init?.body));
       return new Response(
         complete
-          ? formatSseChunk("image_edit.completed", { b64_json: "aGVsbG8=" })
+          ? formatSseChunk("image_edit.completed", { b64_json: png })
           : formatSseChunk("image_edit.partial_image", {
-              b64_json: "aGVsbG8=",
+              b64_json: png,
             }),
         { headers: { "Content-Type": "text/event-stream" } },
       );
@@ -141,7 +140,16 @@ test("route forwards each selected variant, defaults legacy requests, and detect
       const response = await POST(request({ imageDataUrl, styleIds, model }));
       const events = await response.text();
       assert.equal(upstreamBody.model, model ?? DEFAULT_IMAGE_MODEL);
-      if (complexityModels.some((entry) => entry === model)) {
+      assert.equal(upstreamBody.store, false);
+      assert.equal(upstreamBody.stream, true);
+      assert.equal(upstreamBody.partial_images, 2);
+      assert.equal(upstreamBody.output_format, "png");
+      assert.equal(upstreamBody.quality, "high");
+      assert.equal(upstreamBody.size, "1024x1536");
+      if (
+        model === undefined ||
+        complexityModels.some((entry) => entry === model)
+      ) {
         assert.equal(upstreamBody.complexity, "high");
       } else {
         assert.equal(Object.hasOwn(upstreamBody, "complexity"), false);
@@ -209,7 +217,7 @@ test("client sends chosen model, handles split SSE events, and reports truncated
     onEvent: (event: string) => events.push(event),
   };
   await streamImagegenStyles(args);
-  assert.equal(JSON.parse(body).model, "gpt-image-2.5-flare");
+  assert.equal(JSON.parse(body).model, "gpt-image-2.6-sunburst");
   assert.deepEqual(events, ["style-final", "session-complete"]);
   response = new Response(
     formatSseChunk("style-start", { styleId: "knitted" }),
@@ -265,90 +273,6 @@ test("client sends complexity only for GPT Image 2.6 and defaults it to high", a
   }
 });
 
-test("session preserves selected model, migrates old sessions, and tolerates blocked storage", () => {
-  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const originalStorage = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "sessionStorage",
-  );
-  let value: string | null = null;
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {},
-  });
-  Object.defineProperty(globalThis, "sessionStorage", {
-    configurable: true,
-    value: {
-      getItem: () => value,
-      setItem: (_key: string, raw: string) => {
-        value = raw;
-      },
-      removeItem: () => {
-        value = null;
-      },
-    },
-  });
-  try {
-    for (const { id: model } of IMAGE_MODELS) {
-      assert.equal(
-        savePhotoboothRequest({ imageDataUrl, styleIds: [...styleIds], model }),
-        true,
-      );
-      assert.equal(loadPhotoboothRequest()?.model, model);
-      assert.equal(
-        loadPhotoboothRequest()?.complexity,
-        complexityModels.some((entry) => entry === model) ? "high" : undefined,
-      );
-      for (const complexity of complexities) {
-        assert.equal(
-          savePhotoboothRequest({
-            imageDataUrl,
-            styleIds: [...styleIds],
-            model,
-            complexity,
-          }),
-          true,
-        );
-        assert.equal(
-          loadPhotoboothRequest()?.complexity,
-          complexityModels.some((entry) => entry === model)
-            ? complexity
-            : undefined,
-        );
-      }
-    }
-    for (const model of complexityModels) {
-      value = JSON.stringify({
-        imageDataUrl,
-        styleIds,
-        model,
-        complexity: "invalid",
-      });
-      assert.equal(loadPhotoboothRequest(), null);
-    }
-    value = JSON.stringify({ imageDataUrl, styleIds });
-    assert.equal(loadPhotoboothRequest()?.model, DEFAULT_IMAGE_MODEL);
-    value = JSON.stringify({ imageDataUrl, styleIds, model: "invalid" });
-    assert.equal(loadPhotoboothRequest(), null);
-    Object.defineProperty(globalThis, "sessionStorage", {
-      configurable: true,
-      get() {
-        throw new Error("Storage blocked");
-      },
-    });
-    assert.equal(loadPhotoboothRequest(), null);
-    assert.doesNotThrow(clearPhotoboothRequest);
-  } finally {
-    for (const [key, descriptor] of [
-      ["window", originalWindow],
-      ["sessionStorage", originalStorage],
-    ] as const) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  }
-});
-
 test("invalid styles do not consume the selection limit", () => {
   assert.deepEqual(
     normalizePhotoboothStyleIds(["bad1", "bad2", "bad3", "bad4", "knitted"]),
@@ -372,7 +296,7 @@ test("a completed upstream image remains successful if its connection subsequent
               controller.enqueue(
                 encoder.encode(
                   formatSseChunk("image_edit.completed", {
-                    b64_json: "aGVsbG8=",
+                    b64_json: png,
                   }),
                 ),
               );
@@ -398,7 +322,7 @@ test("a completed upstream image remains successful if its connection subsequent
 test("forwards image payloads larger than the former 16 MiB cap unchanged", async (t) => {
   const previous = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "test-key";
-  const largeImage = `data:image/png;base64,${"a".repeat(17 * 1024 * 1024)}`;
+  const largeImage = makeLargeImage();
   t.mock.method(
     globalThis,
     "fetch",
@@ -407,7 +331,7 @@ test("forwards image payloads larger than the former 16 MiB cap unchanged", asyn
         { image_url: largeImage },
       ]);
       return new Response(
-        formatSseChunk("image_edit.completed", { b64_json: "aGVsbG8=" }),
+        formatSseChunk("image_edit.completed", { b64_json: png }),
         {
           headers: { "Content-Type": "text/event-stream" },
         },
@@ -472,4 +396,84 @@ test("client treats session completion as terminal and cancels the reader", asyn
     assert.equal(reads, 1);
     assert.equal(cancelled, true);
   }
+});
+
+test("configured origins allow paths and reject credentials, invalid hosts and opaque sources", async (t) => {
+  const previous = process.env.NEXT_PUBLIC_APP_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = previous;
+  });
+  process.env.NEXT_PUBLIC_APP_URL = "https://demo.example/booth/";
+  const check = async (headers: Record<string, string>, expected: number) => {
+    const response = await GET(
+      new NextRequest("http://localhost:3100/api/photobooth", { headers }),
+    );
+    assert.equal(response.status, expected);
+  };
+  await check({ origin: "https://demo.example" }, 200);
+  await check({ origin: "http://localhost:8081", host: "localhost:8081" }, 403);
+  await check(
+    { origin: "http://example.invalid", host: "example.invalid" },
+    403,
+  );
+  await check({ origin: "null", referer: "https://demo.example/results" }, 403);
+  await check({ referer: "https://user@demo.example/results" }, 403);
+  await check({ referer: "blob:https://demo.example/portrait" }, 403);
+  await check({ host: "[::1]:3100", origin: "http://[::1]:3100" }, 200);
+  for (const host of [
+    "localhost@elsewhere.example",
+    "elsewhere.example/path",
+    "elsewhere.example#localhost",
+    "elsewhere.example\\other",
+    "invalid:port",
+  ]) {
+    await check({ host, origin: "http://elsewhere.example" }, 400);
+  }
+});
+
+test("reject spoofed formats, broken encoding and oversized image URLs before generation", async (t) => {
+  const edits = t.mock.method(globalThis, "fetch", async () => new Response());
+  for (const invalid of [
+    "data:image/png;base64,",
+    imageDataUrl.slice(0, -1),
+    imageDataUrl.replace("png", "jpeg"),
+    "data:image/png;base64,PHN2ZyBvbmxvYWQ9IjEiLz4=",
+    imageDataUrl.replace("png", "svg+xml"),
+    "https://example.com/input",
+    imageDataUrl.replace("base64,", "base64,===="),
+    imageDataUrl.replace("base64,", "base64,\n"),
+  ]) {
+    const response = await POST(request({ imageDataUrl: invalid, styleIds }));
+    assert.equal(response.status, 400);
+  }
+  const response = await POST(
+    request({ imageDataUrl: "x".repeat(20 * 1024 * 1024 + 1), styleIds }),
+  );
+  assert.equal(response.status, 413);
+  assert.equal(edits.mock.callCount(), 0);
+});
+
+test("chunked uploads over the body limit cancel the reader before EOF", async () => {
+  let cancelled = false;
+  const chunk = new Uint8Array(1024 * 1024).fill(32);
+  let remaining = 23;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (!remaining--) return controller.close();
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const req = new NextRequest("http://localhost/api/photobooth", {
+    method: "POST",
+    headers: { origin: "http://localhost", "content-type": "application/json" },
+    body,
+    duplex: "half",
+  });
+  const response = await POST(req);
+  assert.equal(response.status, 413);
+  assert.equal(cancelled, true);
 });

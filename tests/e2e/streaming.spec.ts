@@ -199,3 +199,25 @@ test("a late model denial leaves completed downloads and clears guidance on retr
   await send("session-complete");
   await expect(page.getByRole("button", { name: "Download" })).toHaveCount(2);
 });
+
+test("an undecodable final can be retried without losing a completed sibling", async ({
+  page,
+}) => {
+  const { send, requests } = await openResults(page);
+  const [valid] = await images(page);
+  await send("style-final", {
+    styleId: "knitted",
+    imageDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+  });
+  await send("style-final", { styleId: "digital-art", imageDataUrl: valid });
+  await send("session-complete");
+  await expect(page.getByText(/Unable to display the final/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Retry failed styles" }).click();
+  await expect
+    .poll(requests)
+    .toEqual([["knitted", "digital-art"], ["knitted"]]);
+  await send("style-final", { styleId: "knitted", imageDataUrl: valid });
+  await send("session-complete");
+  await expect(page.getByRole("button", { name: "Download" })).toHaveCount(2);
+});

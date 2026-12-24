@@ -5,6 +5,7 @@ import type { ResultCard } from "@/types/photobooth";
 
 type ResultImageCardProps = {
   card: ResultCard;
+  onImageError: (card: ResultCard) => void;
   onDownload: (card: ResultCard) => void;
   onOpenPreview: (card: ResultCard) => void | Promise<void>;
 };
@@ -13,6 +14,7 @@ export const ResultImageCard = ({
   card,
   onDownload,
   onOpenPreview,
+  onImageError,
 }: ResultImageCardProps) => {
   const showPendingIndicator =
     card.status === "queued" || card.status === "streaming";
@@ -62,6 +64,7 @@ export const ResultImageCard = ({
             // biome-ignore lint/performance/noImgElement: Streamed results are data URLs.
             <img
               src={activeImage}
+              onError={() => onImageError(card)}
               alt={`${card.label} result`}
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
             />

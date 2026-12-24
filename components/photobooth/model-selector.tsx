@@ -2,7 +2,9 @@ import { useId } from "react";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -52,14 +54,23 @@ export function ModelSelector({
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="rounded-xl">
-            {IMAGE_MODELS.map((option) => (
-              <SelectItem
-                key={option.id}
-                value={option.id}
-                className="rounded-lg py-2 pl-3"
-              >
-                {option.label}
-              </SelectItem>
+            {[true, false].map((recommended) => (
+              <SelectGroup key={String(recommended)}>
+                <SelectLabel className="px-3 py-1 text-xs font-medium text-muted-foreground">
+                  {recommended ? "Recommended" : "Earlier models"}
+                </SelectLabel>
+                {IMAGE_MODELS.filter(
+                  (option) => option.recommended === recommended,
+                ).map((option) => (
+                  <SelectItem
+                    key={option.id}
+                    value={option.id}
+                    className="rounded-lg py-2 pl-3"
+                  >
+                    {option.id}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             ))}
           </SelectContent>
         </Select>

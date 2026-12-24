@@ -1,56 +1,61 @@
 import type { NextRequest } from "next/server";
 
-const getEnvAllowedOrigins = (): Set<string> => {
-  const allowed = new Set<string>();
-
-  if (process.env.NEXT_PUBLIC_APP_URL) {
-    allowed.add(process.env.NEXT_PUBLIC_APP_URL);
-  }
-
-  if (process.env.VERCEL_URL) {
-    allowed.add(`https://${process.env.VERCEL_URL}`);
-  }
-
-  return allowed;
-};
-
-const ALLOWED_FROM_ENV = getEnvAllowedOrigins();
-
-const isAllowedReferer = (
-  referer: string | null,
-  allowedOrigins: Set<string>,
-) => {
-  if (!referer) return false;
-
+function webOrigin(value: string | null | undefined) {
+  if (!value) return null;
   try {
-    const refererUrl = new URL(referer);
-    return allowedOrigins.has(`${refererUrl.protocol}//${refererUrl.host}`);
+    const url = new URL(value);
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      url.username ||
+      url.password
+    )
+      return null;
+    return url.origin;
   } catch {
-    return false;
+    return null;
   }
-};
+}
+
+const localHosts = new Set([
+  "localhost",
+  "127.0.0.1",
+  "[::1]",
+  "0.0.0.0",
+  "[::]",
+]);
 
 // Validate in the route so Next.js Proxy doesn't buffer and truncate large uploads.
 export function validateApiRequest(req: NextRequest): Response | null {
-  const allowedOrigins = new Set(ALLOWED_FROM_ENV);
-  allowedOrigins.add(req.nextUrl.origin);
+  const allowedOrigins = new Set<string>();
+  const appOrigin = webOrigin(process.env.NEXT_PUBLIC_APP_URL);
+  const deployment = process.env.VERCEL_URL;
+  const deploymentOrigin = deployment && webOrigin(`https://${deployment}`);
+  if (appOrigin) allowedOrigins.add(appOrigin);
+  if (deploymentOrigin) allowedOrigins.add(deploymentOrigin);
+  const local = localHosts.has(req.nextUrl.hostname);
+  if (local || !allowedOrigins.size) allowedOrigins.add(req.nextUrl.origin);
+
   // Next.js may normalize a loopback request URL to localhost. Preserve the
   // actual browser-facing host so requests from 127.0.0.1 remain same-origin.
   const host = req.headers.get("host");
-  if (host) {
-    try {
-      allowedOrigins.add(new URL(`${req.nextUrl.protocol}//${host}`).origin);
-    } catch {
+  if (host !== null) {
+    const origin = webOrigin(`${req.nextUrl.protocol}//${host}`);
+    if (!origin || /[\\/@?#,\s]/.test(host)) {
       return Response.json({ error: "Invalid Host header" }, { status: 400 });
+    }
+    const alias = new URL(origin);
+    if (
+      local &&
+      localHosts.has(alias.hostname) &&
+      alias.port === req.nextUrl.port
+    ) {
+      allowedOrigins.add(origin);
     }
   }
 
-  const incomingOrigin = req.headers.get("origin");
-  const allowed =
-    incomingOrigin === null
-      ? isAllowedReferer(req.headers.get("referer"), allowedOrigins)
-      : allowedOrigins.has(incomingOrigin);
-  if (!allowed) {
+  const source =
+    req.headers.get("origin") ?? webOrigin(req.headers.get("referer"));
+  if (!source || !allowedOrigins.has(source)) {
     return Response.json(
       { error: "Forbidden - invalid Origin/Referer" },
       { status: 403 },

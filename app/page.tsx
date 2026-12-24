@@ -1,15 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import { CaptureStage } from "@/components/photobooth/capture-stage";
 import { DesktopStylePanel } from "@/components/photobooth/desktop-style-panel";
 import { MobileStyleStrip } from "@/components/photobooth/mobile-style-strip";
+import { usePendingRequest } from "@/components/photobooth/pending-request";
 import { usePhotoboothCapture } from "@/hooks/use-photobooth-capture";
 import {
   DEFAULT_SELECTED_STYLE_IDS,
   MAX_SELECTED_STYLES,
 } from "@/lib/constants";
+import { IMAGE_TYPES } from "@/lib/image-data";
 import {
   DEFAULT_IMAGE_COMPLEXITY,
   DEFAULT_IMAGE_MODEL,
@@ -18,13 +20,14 @@ import {
   isImageModelId,
   supportsImageComplexity,
 } from "@/lib/image-models";
-import { savePhotoboothRequest } from "@/lib/photobooth-session";
 import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
 
 const MODEL_STORAGE_KEY = "photobooth-model";
 
 export default function HomePage() {
   const router = useRouter();
+  const pendingRequest = usePendingRequest();
+  const [navigating, startTransition] = useTransition();
   const [selectedModel, setSelectedModel] =
     useState<ImageModelId>(DEFAULT_IMAGE_MODEL);
   const [selectedComplexity, setSelectedComplexity] = useState<ImageComplexity>(
@@ -85,43 +88,36 @@ export default function HomePage() {
     );
   }, []);
 
-  const canContinue = useMemo(
-    () => Boolean(selectedImage) && selectedStyles.length > 0,
-    [selectedImage, selectedStyles],
-  );
+  const canContinue =
+    Boolean(selectedImage) && selectedStyles.length > 0 && !navigating;
 
-  const onGenerate = useCallback(() => {
-    if (!selectedImage || !selectedStyles.length) return;
+  // If navigation was interrupted and this page stayed mounted, discard
+  // the unconsumed request so a new selection can be submitted.
+  useEffect(() => {
+    if (!navigating) pendingRequest.current = null;
+  }, [navigating, pendingRequest]);
 
-    const didSave = savePhotoboothRequest({
+  const onGenerate = () => {
+    if (!selectedImage || !canContinue || pendingRequest.current) return;
+
+    pendingRequest.current = {
       model: selectedModel,
       ...(supportsImageComplexity(selectedModel)
         ? { complexity: selectedComplexity }
         : {}),
       imageDataUrl: selectedImage.dataUrl,
       styleIds: selectedStyles,
-    });
-
-    if (!didSave) {
-      setCaptureError(
-        "This image is too large to prepare. Upload a smaller image.",
-      );
-      return;
-    }
-
+    };
     setCaptureError("");
-    router.push("/results");
-  }, [
-    router,
-    selectedImage,
-    selectedStyles,
-    selectedModel,
-    selectedComplexity,
-    setCaptureError,
-  ]);
+    startTransition(() => router.push("/results"));
+  };
 
   return (
-    <main className="min-h-dvh bg-background lg:h-dvh lg:overflow-hidden">
+    <main
+      inert={navigating}
+      aria-busy={navigating}
+      className="min-h-dvh bg-background lg:h-dvh lg:overflow-hidden"
+    >
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.17),transparent_40%),radial-gradient(circle_at_bottom_right,rgba(148,163,184,0.16),transparent_50%)]" />
 
       <div className="relative flex min-h-dvh w-full flex-col gap-3 p-3 md:p-4 lg:h-full lg:flex-row">
@@ -165,13 +161,16 @@ export default function HomePage() {
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept={IMAGE_TYPES.join(",")}
           className="hidden"
           onChange={onFileChange}
         />
 
         {captureError ? (
-          <p className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full bg-destructive/10 px-4 py-1.5 text-sm text-destructive">
+          <p
+            role="alert"
+            className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full bg-destructive/10 px-4 py-1.5 text-sm text-destructive"
+          >
             {captureError}
           </p>
         ) : null}
