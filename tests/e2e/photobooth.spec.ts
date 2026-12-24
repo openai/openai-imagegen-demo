@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { formatSseChunk } from "../../lib/sse";
 import type { PhotoboothRequestPayload } from "../../types/photobooth";
+import { largeImage as makeLargeImage } from "../image-fixture";
 
 test("mobile capture releases the camera and resets the photo", async ({
   page,
@@ -167,7 +168,7 @@ test("large uploads reach the API route intact", async ({
   const response = await request.post("/api/photobooth", {
     headers: { origin: String(baseURL) },
     data: {
-      imageDataUrl: `data:image/png;base64,${"a".repeat(17 * 1024 * 1024)}`,
+      imageDataUrl: makeLargeImage(),
       styleIds: [],
     },
   });

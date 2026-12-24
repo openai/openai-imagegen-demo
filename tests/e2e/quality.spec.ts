@@ -1,0 +1,205 @@
+import { expect, type Page, test } from "@playwright/test";
+import { formatSseChunk } from "../../lib/sse";
+import type { PhotoboothRequestPayload } from "../../types/photobooth";
+
+async function stubEdits(page: Page) {
+  const requests: PhotoboothRequestPayload[] = [];
+  await page.route("**/api/photobooth", async (route) => {
+    const request: PhotoboothRequestPayload = route.request().postDataJSON();
+    requests.push(request);
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: [
+        ...request.styleIds.map((styleId) =>
+          formatSseChunk("style-final", {
+            styleId,
+            imageDataUrl: request.imageDataUrl,
+          }),
+        ),
+        formatSseChunk("session-complete", {}),
+      ].join(""),
+    });
+  });
+  return requests;
+}
+
+async function uploadAndGenerate(page: Page) {
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles("public/icon.png");
+  await page.getByRole("button", { name: "Generate Styles" }).click();
+  await expect(page.getByAltText("Knitted result")).toBeVisible();
+}
+
+test("new portraits use the recommended detail model and high complexity", async ({
+  page,
+}) => {
+  const requests = await stubEdits(page);
+  await uploadAndGenerate(page);
+  expect(requests).toMatchObject([
+    { model: "gpt-image-2.6-sunburst", complexity: "high" },
+  ]);
+});
+
+test("refreshing results does not submit the photo for generation again", async ({
+  page,
+}) => {
+  const requests = await stubEdits(page);
+  await uploadAndGenerate(page);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Create another set" }),
+  ).toBeVisible();
+  await expect(page.getByText(/start from the home page/i)).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("photobooth.request")),
+  ).toBeNull();
+});
+
+test("generation still works when the browser blocks storage", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    for (const name of ["sessionStorage", "localStorage"]) {
+      Object.defineProperty(window, name, {
+        get() {
+          throw new DOMException("Storage blocked", "SecurityError");
+        },
+      });
+    }
+  });
+  const requests = await stubEdits(page);
+  await uploadAndGenerate(page);
+  expect(requests).toHaveLength(1);
+});
+
+test("a delayed file read cannot overwrite a newer portrait", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const reader = await page.evaluateHandle(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    const delayed = Promise.withResolvers<() => Promise<void>>();
+    FileReader.prototype.readAsDataURL = function (file) {
+      FileReader.prototype.readAsDataURL = read;
+      delayed.resolve(
+        () =>
+          new Promise((resolve) => {
+            this.addEventListener("loadend", () => resolve(), { once: true });
+            read.call(this, file);
+          }),
+      );
+    };
+    return delayed;
+  });
+  const input = page.locator('input[type="file"]');
+  await input.setInputFiles("public/screenshot.png");
+  await input.setInputFiles("public/icon.png");
+  const selected = page.getByAltText("Selected portrait");
+  await expect(selected).toBeVisible();
+  const latest = await selected.getAttribute("src");
+  await reader.evaluate(async (delayed) => (await delayed.promise)());
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect((await selected.getAttribute("src")) === latest).toBe(true);
+});
+
+test("unsupported and corrupt uploads cannot enable generation", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const input = page.locator('input[type="file"]');
+  for (const [name, mimeType, message] of [
+    ["vector.svg", "image/svg+xml", /PNG, JPEG or WebP/],
+    ["broken.png", "image/png", /Unable to read/],
+  ]) {
+    await input.setInputFiles({
+      name,
+      mimeType,
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUg==", "base64"),
+    });
+    await expect(
+      page.getByRole("alert").filter({ hasText: message }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Generate Styles" }),
+    ).toBeDisabled();
+  }
+});
+
+test("mobile picker recommends both 2.6 variants, preserves a saved 2.5 choice and ignores unknown models", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.evaluate(() =>
+    localStorage.setItem("photobooth-model", "gpt-image-2.5-flare"),
+  );
+  await page.reload();
+  const picker = page.getByRole("combobox", { name: "Image model" });
+  await expect(picker).toHaveText("gpt-image-2.5-flare");
+  await expect(page.getByRole("combobox", { name: "Complexity" })).toHaveCount(
+    0,
+  );
+  await picker.click();
+  await expect(
+    page.getByRole("group", { name: "Recommended" }).getByRole("option"),
+  ).toHaveText(["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"]);
+  await page.getByRole("option", { name: "gpt-image-2.6-flare" }).click();
+  await expect(page.getByRole("combobox", { name: "Complexity" })).toHaveText(
+    "High",
+  );
+  await page.evaluate(() =>
+    localStorage.setItem("photobooth-model", "unknown"),
+  );
+  await page.reload();
+  await expect(picker).toHaveText("gpt-image-2.6-sunburst");
+});
+
+test("failed camera playback releases the live track and offers upload", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const track = await page.evaluateHandle(() => {
+    const stream = document.createElement("canvas").captureStream();
+    navigator.mediaDevices.getUserMedia = async () => stream;
+    HTMLVideoElement.prototype.play = async () => {
+      throw new DOMException("Unable to play");
+    };
+    return stream.getVideoTracks()[0];
+  });
+  await page.getByRole("button", { name: "Start Camera" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: /Camera preview stopped/ }),
+  ).toBeVisible();
+  expect(await track.evaluate((video) => video.readyState)).toBe("ended");
+  await expect(
+    page.getByRole("button", { name: "Upload Photo" }),
+  ).toBeVisible();
+});
+
+test("old stored portraits are removed without starting a new generation", async ({
+  page,
+}) => {
+  const requests = await stubEdits(page);
+  await page.goto("/");
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      "photobooth.request",
+      JSON.stringify({
+        styleIds: ["knitted"],
+        imageDataUrl: document.createElement("canvas").toDataURL(),
+      }),
+    ),
+  );
+  await page.goto("/results");
+  await expect(page.getByText(/start from the home page/i)).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("photobooth.request")),
+  ).toBeNull();
+  expect(requests).toHaveLength(0);
+});

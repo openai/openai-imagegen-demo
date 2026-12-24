@@ -1,6 +1,11 @@
-export const readFileAsDataUrl = (file: File): Promise<string> =>
+import { imageFormat } from "@/lib/image-data";
+export const readFileAsDataUrl = (
+  reader: FileReader,
+  file: File,
+): Promise<string> =>
   new Promise((resolve, reject) => {
-    const reader = new FileReader();
+    reader.onabort = () =>
+      reject(new DOMException("Read cancelled", "AbortError"));
 
     reader.onload = () => {
       if (typeof reader.result === "string") {
@@ -15,10 +20,12 @@ export const readFileAsDataUrl = (file: File): Promise<string> =>
     reader.readAsDataURL(file);
   });
 
-export const downloadUrl = (url: string, filename: string) => {
+export const downloadImage = (url: string, basename: string) => {
+  const format = imageFormat(url);
+  if (!format) return;
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = filename;
+  anchor.download = `${basename}.${format}`;
   anchor.rel = "noopener noreferrer";
   document.body.appendChild(anchor);
   anchor.click();

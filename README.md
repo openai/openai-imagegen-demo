@@ -6,7 +6,9 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-blue)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4)](https://tailwindcss.com/)
 
-This repo contains a simple photobooth demo built with Next.js that lets you capture or upload a portrait and create multiple image styles using the [OpenAI Image API](https://developers.openai.com/api/reference/resources/images/methods/edit) in edit mode with selectable GPT Image 2.6 and 2.5 Sunburst and Flare models, plus GPT Image 2. GPT Image 2.5 Flare is the default model.
+Capture or upload a portrait and create several styles with the [OpenAI Image API](https://developers.openai.com/api/reference/resources/images/methods/edit). The demo defaults to **GPT Image 2.6 Sunburst** for fine detail. Choose **GPT Image 2.6 Flare** for faster iteration. These are the two recommended models in the picker.
+
+The browser remembers an explicit model choice when local storage is available. Earlier models remain selectable for compatibility. New sessions and API requests that omit the model use `gpt-image-2.6-sunburst`.
 
 Learn more about image generation and see examples in our [dedicated guide](https://developers.openai.com/api/docs/guides/image-generation).
 
@@ -66,6 +68,8 @@ npm run dev
 
 The app should now be running at [http://localhost:3000](http://localhost:3000).
 
+Keep the API key on the server. The demo checks browser origins but has no user authentication or per-user spending limits. Add access and rate controls before exposing it publicly. If you set `OPENAI_BASE_URL`, use the final trusted API endpoint because edit requests reject redirects.
+
 ## Checks and tests
 
 [GitHub Actions](./.github/workflows/ci.yml) runs the following checks on pull requests, merge queue entries, and pushes to `main`. You can run them locally after `npm ci`. The tests simulate image generation and need no OpenAI API key.
@@ -84,12 +88,14 @@ Run `npm run format` to apply Biome's formatting fixes. The type check generates
 
 ## Demo flow
 
-1. Start camera and capture an image of yourself, or upload an image with people on the home screen.
+1. Start the camera or upload a PNG, JPEG or WebP portrait. The encoded image URL must fit the Image API limit of 20,971,520 characters, so the source file must be just under 15 MiB.
 2. Choose a model, set complexity if using GPT Image 2.6 (defaults to high), then select up to 4 styles from the style panel.
 3. Click `Generate Styles`.
 4. Open a preview as soon as the first draft appears. The preview updates as the image is generated.
 5. Download the final image or retry only the styles that failed.
 6. Click `Create another set` to restart the flow.
+
+Each style starts a separate billable edit. The photo passes to the results page in memory and stays available for retries while that page is open. Download your results before leaving. Reloading or reopening the page clears the session and will not start another edit.
 
 When you select several styles, the first edit starts immediately. The rest start on the first preview, final image, or style-specific failure. If the first edit is still pending after five seconds, the other edits start too. When an HTTP error arrives before that deadline, the app allows up to one second to read its details. An early credential, model, or regional access denial stops the queued edits. A later denial can still affect requests that have already started.
 
@@ -117,7 +123,7 @@ When you select several styles, the first edit starts immediately. The rest star
 - `lib/sse.ts` reads and formats server-sent events for both the browser and the API route.
 - `lib/image-edit-error.ts` maps provider errors to safe messages and codes.
 - `services/imagegen-api.ts`: client-side streaming API integration.
-- `tests/*.test.ts` covers API requests, streaming, cancellation, and sessions.
+- `tests/*.test.ts` covers API requests, streaming, cancellation, and input validation.
 - `tests/e2e/`: Chromium and HTTP tests against the production server.
 
 ## Contributing

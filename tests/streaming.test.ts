@@ -6,11 +6,12 @@ import { POST } from "../app/api/photobooth/route";
 import { DEFAULT_IMAGE_MODEL } from "../lib/image-models";
 import { formatSseChunk, readSse } from "../lib/sse";
 import { streamImagegenStyles } from "../services/imagegen-api";
+import { imageDataUrl, png } from "./image-fixture";
 
 const marker = "private-provider-detail";
-const imageDataUrl = "data:image/png;base64,YQ==";
+
 const styleIds = ["knitted", "digital-art", "watercolor"];
-const success = () => Response.json({ data: [{ b64_json: "Yg==" }] });
+const success = () => Response.json({ data: [{ b64_json: png }] });
 const encoder = new TextEncoder();
 const headers = { "Content-Type": "text/event-stream" };
 
@@ -86,9 +87,9 @@ test("SSE framing preserves UTF-8 and multiline data at every byte boundary", as
 for (const ending of ["\n", "\r\n", "\r"]) {
   test(`server and client handle bytewise ${JSON.stringify(ending)} events`, async (t) => {
     const partial = formatSseChunk("image_edit.partial_image", {
-      b64_json: "YQ==",
+      b64_json: png,
     });
-    const final = formatSseChunk("image_edit.completed", { b64_json: "Yg==" });
+    const final = formatSseChunk("image_edit.completed", { b64_json: png });
     const stream = (data: string) =>
       new Response(byteStream(data.replaceAll("\n", ending)), { headers });
     const edits = mockEdits(t, () => stream(partial + final));
@@ -261,7 +262,7 @@ test("a partial starts the other edits immediately and disconnect cancels all th
             c.enqueue(
               encoder.encode(
                 formatSseChunk("image_edit.partial_image", {
-                  b64_json: "YQ==",
+                  b64_json: png,
                 }),
               ),
             );
@@ -320,14 +321,14 @@ test("malformed and premature terminal events never count as completion", async 
     }
   };
   await stream("event: session-complete\ndata: {");
-  await stream(formatSseChunk("style-final", { styleId: "knitted" }));
+  await stream("event: style-final\ndata: null\n\n");
   await stream(`data: [DONE]\n\n${formatSseChunk("session-complete", {})}`);
   mockEdits(
     t,
     () =>
       new Response(
         "data: [DONE]\n\n" +
-          formatSseChunk("image_edit.completed", { b64_json: "Yg==" }),
+          formatSseChunk("image_edit.completed", { b64_json: png }),
         { headers },
       ),
   );
@@ -362,6 +363,7 @@ test("an edit batch keeps the original endpoint, project and credentials", async
   } of edits.mock.calls) {
     const headers = new Headers(init?.headers);
     assert.equal(url, "https://original.example/v1/images/edits");
+    assert.equal(init?.redirect, "error");
     assert.equal(headers.get("Authorization"), `Bearer ${marker}`);
     assert.equal(headers.get("OpenAI-Project"), "test-project");
   }
@@ -373,7 +375,7 @@ test("invalid image fields and oversized errors never reach the client", async (
     if (index === 1)
       return new Response(
         formatSseChunk("image_edit.completed", {
-          b64_json: "YQ==",
+          b64_json: png,
           output_format: marker,
         }),
         { headers },
@@ -410,3 +412,53 @@ test("classify an HTTP error that arrives just before five seconds even if its b
   assert.match(text, /model_unavailable/);
   assert.doesNotMatch(text, /session-complete/);
 });
+
+for (const transport of ["SSE", "JSON"]) {
+  test(`${transport} accepts only the first terminal result for each requested style and rejects unsafe image URLs`, async (t) => {
+    const forged = "javascript:alert(1)";
+    const results = [
+      { styleId: "unrequested", imageUrl: imageDataUrl },
+      { styleId: "knitted", imageUrl: forged },
+      { styleId: "knitted", imageUrl: imageDataUrl },
+      { styleId: "anime", imageUrl: "https://example.com/photo" },
+      { styleId: "digital-art", imageUrl: imageDataUrl },
+      { styleId: "digital-art", imageUrl: forged },
+      { styleId: "watercolor" },
+    ];
+    const body = [
+      "event: unknown\ndata: not-json\n\n",
+      formatSseChunk("style-partial", {
+        styleId: "knitted",
+        imageDataUrl: forged,
+      }),
+      ...results.map(({ styleId, imageUrl }) =>
+        formatSseChunk("style-final", { styleId, imageDataUrl: imageUrl }),
+      ),
+      formatSseChunk("session-complete", {}),
+    ].join("");
+    const edits = t.mock.method(
+      globalThis,
+      "fetch",
+      async (_url: unknown, _init?: RequestInit) =>
+        transport === "SSE"
+          ? new Response(body, { headers })
+          : Response.json({ results }),
+    );
+    const events: unknown[] = [];
+    await streamImagegenStyles({
+      model: DEFAULT_IMAGE_MODEL,
+      imageDataUrl,
+      styleIds: ["knitted", "digital-art", "anime", "watercolor"],
+      onEvent: (name, data) =>
+        events.push([name, data.styleId, data.imageDataUrl]),
+    });
+    assert.equal(edits.mock.calls[0].arguments[1]?.redirect, "error");
+    assert.deepEqual(events, [
+      ["style-error", "knitted", undefined],
+      ["style-error", "anime", undefined],
+      ["style-final", "digital-art", imageDataUrl],
+      ["style-error", "watercolor", undefined],
+      ["session-complete", undefined, undefined],
+    ]);
+  });
+}

@@ -12,16 +12,12 @@ export const normalizePhotoboothStyleIds = (
     return [];
   }
 
-  const styleIds = rawStyleIds
-    .filter((value): value is string => typeof value === "string")
-    .map((value) => value.trim())
-    .filter(Boolean);
-
-  const uniqueStyleIds = Array.from(new Set(styleIds));
-
-  return uniqueStyleIds
-    .filter((styleId): styleId is PhotoboothStyleId =>
-      Boolean(findPhotoboothStyle(styleId)),
-    )
-    .slice(0, maxStyles);
+  const ids = new Set<PhotoboothStyleId>();
+  for (const value of rawStyleIds) {
+    if (typeof value !== "string") continue;
+    const style = findPhotoboothStyle(value.trim());
+    if (style) ids.add(style.id);
+    if (ids.size >= maxStyles) break;
+  }
+  return [...ids];
 };

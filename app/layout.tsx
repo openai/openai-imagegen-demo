@@ -1,6 +1,7 @@
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import type { Metadata } from "next";
+import { PendingRequestProvider } from "@/components/photobooth/pending-request";
 import { APP_NAME } from "@/lib/constants";
 import "./globals.css";
 
@@ -24,7 +25,7 @@ export default function RootLayout({
       <body
         className={`${GeistSans.variable} ${GeistMono.variable} antialiased h-full bg-background text-foreground`}
       >
-        {children}
+        <PendingRequestProvider>{children}</PendingRequestProvider>
       </body>
     </html>
   );
