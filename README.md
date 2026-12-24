@@ -80,11 +80,13 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
-npx playwright install --only-shell chromium
+npx playwright install --only-shell chromium firefox webkit
 npm run test:e2e
 ```
 
-Run `npm run format` to apply Biome's formatting fixes. The type check generates Next.js route types before running TypeScript. Playwright starts the production build on `127.0.0.1:3100`, so rebuild after changing the app. On Linux, add `--with-deps` to the Playwright install command if Chromium needs system libraries.
+Run `npm run format` to apply Biome's formatting fixes. The type check generates Next.js route types before running TypeScript. Playwright starts the production build on `127.0.0.1:3100`, so rebuild after changing the app. On Linux, add `--with-deps` to the Playwright install command if the browsers need system libraries.
+
+The browser suite runs in Chromium, Firefox and WebKit. Use `npm run test:e2e -- --project=firefox` to run just Firefox. Firefox can save WebP files through its internal viewer without emitting a Playwright download event. The Firefox test profile excludes WebP from that viewer so the tests can check the downloaded filename and bytes. This setting only applies to the temporary test profile.
 
 ## Demo flow
 

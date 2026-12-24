@@ -5,7 +5,12 @@ import { largeImage as makeLargeImage } from "../image-fixture";
 
 test("mobile capture releases the camera and resets the photo", async ({
   page,
+  browserName,
+  baseURL,
 }) => {
+  if (browserName === "webkit") {
+    await page.context().grantPermissions(["camera"], { origin: baseURL });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await page.getByRole("button", { name: "Start Camera" }).click();
@@ -39,7 +44,8 @@ test("uploading while camera access is pending releases the late stream", async 
     const stream = document.createElement("canvas").captureStream();
     const camera = Promise.withResolvers<MediaStream>();
     const started = Promise.withResolvers<void>();
-    navigator.mediaDevices.getUserMedia = () => {
+    // WebKit can recreate the navigator.mediaDevices wrapper between calls.
+    MediaDevices.prototype.getUserMedia = () => {
       started.resolve();
       return camera.promise;
     };

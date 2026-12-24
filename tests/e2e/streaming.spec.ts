@@ -154,7 +154,7 @@ test("a later camera grant supersedes an earlier pending request", async ({
       permission: Promise.withResolvers<MediaStream>(),
     }));
     let index = 0;
-    navigator.mediaDevices.getUserMedia = () =>
+    MediaDevices.prototype.getUserMedia = () =>
       requests[index++].permission.promise;
     return requests;
   });
