@@ -22,7 +22,6 @@ export const usePhotoboothResults = () => {
     useState<PhotoboothRequestPayload | null>(null);
   const [cards, setCards] = useState<ResultCard[]>([]);
   const [error, setError] = useState("");
-  const [modelUnavailable, setModelUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const retryFailedStyles = () => {
@@ -51,6 +50,7 @@ export const usePhotoboothResults = () => {
     if (!requestData) return;
 
     const controller = new AbortController();
+    let failureCode: string | undefined;
     let failureMessage = "No final image received. Retry the failed styles.";
     setCards((previousCards) => {
       const freshCards = buildInitialResultCards(requestData.styleIds);
@@ -63,7 +63,6 @@ export const usePhotoboothResults = () => {
         : freshCards;
     });
     setError("");
-    setModelUnavailable(false);
     setLoading(true);
 
     const applyEvent = (
@@ -72,10 +71,7 @@ export const usePhotoboothResults = () => {
     ) => {
       if (controller.signal.aborted) return;
       const styleId = resolveStyleId(payload.styleId);
-      if (!styleId) return;
-      if (eventName === "style-error" && payload.code === "model_unavailable") {
-        setModelUnavailable(true);
-      }
+      if (!styleId || !requestData.styleIds.includes(styleId)) return;
 
       setCards((previousCards) =>
         previousCards.map((card) => {
@@ -119,6 +115,8 @@ export const usePhotoboothResults = () => {
             return {
               ...card,
               status: "error",
+              errorCode:
+                typeof payload.code === "string" ? payload.code : undefined,
               partialImageUrl: null,
               error:
                 typeof payload.message === "string"
@@ -151,7 +149,7 @@ export const usePhotoboothResults = () => {
             : message || "Failed to generate styles. Retry the failed styles.";
         setError(failureMessage);
         if (cause instanceof ImagegenSessionError) {
-          if (cause.code === "model_unavailable") setModelUnavailable(true);
+          failureCode = cause.code;
           failureMessage = "Generation stopped.";
         }
       })
@@ -165,6 +163,7 @@ export const usePhotoboothResults = () => {
                     status: "error",
                     partialImageUrl: null,
                     error: failureMessage,
+                    errorCode: failureCode,
                   }
                 : card,
             ),
@@ -181,7 +180,9 @@ export const usePhotoboothResults = () => {
     error,
     loading,
     retryFailedStyles,
-    modelUnavailable,
+    modelUnavailable: cards.some(
+      (card) => card.errorCode === "model_unavailable",
+    ),
     model: requestData?.model ?? null,
   };
 };

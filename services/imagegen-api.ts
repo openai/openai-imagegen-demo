@@ -116,12 +116,21 @@ export const streamImagegenStyles = async ({
   }
 
   for await (const { eventName, data } of readSse(response.body)) {
-    if (data === "[DONE]") continue;
+    if (data === "[DONE]") break;
     let payload: Record<string, unknown>;
     try {
-      payload = JSON.parse(data) ?? {};
+      payload = JSON.parse(data);
     } catch {
-      payload = { message: data };
+      throw new Error("Invalid image generation event.");
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("Invalid image generation event.");
+    }
+    if (
+      eventName === "style-final" &&
+      (typeof payload.imageDataUrl !== "string" || !payload.imageDataUrl)
+    ) {
+      throw new Error("Missing final image.");
     }
     if (eventName === "session-error") {
       throw new ImagegenSessionError(payload);
@@ -135,13 +144,13 @@ export const streamImagegenStyles = async ({
 };
 
 export class ImagegenSessionError extends Error {
-  readonly code: unknown;
+  readonly code?: string;
   constructor(payload: Record<string, unknown>) {
     super(
       typeof payload.message === "string"
         ? payload.message
         : "Image generation failed.",
     );
-    this.code = payload.code;
+    if (typeof payload.code === "string") this.code = payload.code;
   }
 }

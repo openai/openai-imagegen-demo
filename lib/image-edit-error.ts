@@ -62,3 +62,36 @@ export function editError(payload: unknown, status?: number): ImageEditError {
     return new ImageEditError("rate_limit");
   return new ImageEditError("failed");
 }
+
+// Forbidden responses can contain useful model or residency codes. Bound
+// the wait and the bytes we inspect, then fall back to the HTTP status.
+export async function responseError(response: Response) {
+  const { body, status } = response;
+  if (status === 401 || !body) {
+    void body?.cancel().catch(() => {});
+    return editError(null, status);
+  }
+  const reader = body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  const timer = setTimeout(cancel, 1000);
+  try {
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return editError(JSON.parse(text + decoder.decode()), status);
+      bytes += value.byteLength;
+      if (bytes > 32 * 1024) return editError(null, status);
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return editError(null, status);
+  } finally {
+    clearTimeout(timer);
+    cancel();
+    reader.releaseLock();
+  }
+}

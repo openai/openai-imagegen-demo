@@ -7,7 +7,11 @@ import {
   OPENAI_IMAGE_QUALITY,
   OPENAI_IMAGE_SIZE,
 } from "@/lib/constants";
-import { editError, ImageEditError } from "@/lib/image-edit-error";
+import {
+  editError,
+  ImageEditError,
+  responseError,
+} from "@/lib/image-edit-error";
 import {
   DEFAULT_IMAGE_COMPLEXITY,
   DEFAULT_IMAGE_MODEL,
@@ -82,6 +86,12 @@ function toDataUrl(base64: string, outputFormat?: unknown): string {
       ? outputFormat.trim().toLowerCase()
       : "png";
   const normalized = format === "jpg" ? "jpeg" : format;
+  if (
+    !["png", "jpeg", "webp"].includes(normalized) ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)
+  ) {
+    throw new ImageEditError("failed");
+  }
   return `data:image/${normalized};base64,${base64}`;
 }
 
@@ -91,7 +101,7 @@ async function relayOpenAiStream(
   emit: EmitFn,
 ) {
   for await (const { eventName, data } of readSse(stream)) {
-    if (data === "[DONE]") continue;
+    if (data === "[DONE]") break;
     let payload: StreamPayload;
     try {
       payload = JSON.parse(data) ?? {};
@@ -125,24 +135,13 @@ async function relayOpenAiStream(
   throw new ImageEditError("incomplete");
 }
 
-async function runStyleEdit(
-  styleId: PhotoboothStyleId,
+function createEditRequest(
   model: ImageModelId,
   complexity: ImageComplexity | undefined,
   imageDataUrl: string,
   apiKey: string,
-  emit: EmitFn,
   signal: AbortSignal,
 ) {
-  const style = findPhotoboothStyle(styleId);
-  if (!style) return;
-
-  signal.throwIfAborted();
-  emit("style-start", {
-    styleId: style.id,
-    label: style.label,
-  });
-
   const endpointBase =
     process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1";
   const endpoint = `${endpointBase.replace(/\/$/, "")}/images/edits`;
@@ -160,48 +159,47 @@ async function runStyleEdit(
     headers["OpenAI-Project"] = project;
   }
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(240_000)]),
-    body: JSON.stringify({
-      model,
-      ...(complexity !== undefined ? { complexity } : {}),
-      prompt: `${style.prompt}\n\n${OPENAI_IMAGE_OUTPUT_REQUIREMENTS}`,
-      images: [{ image_url: imageDataUrl }],
-      size: OPENAI_IMAGE_SIZE,
-      quality: OPENAI_IMAGE_QUALITY,
-      output_format: OPENAI_IMAGE_OUTPUT_FORMAT,
-      stream: true,
-      partial_images: OPENAI_IMAGE_PARTIAL_IMAGES,
-    }),
-  });
+  return (prompt: string) =>
+    fetch(endpoint, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(240_000)]),
+      body: JSON.stringify({
+        model,
+        ...(complexity !== undefined ? { complexity } : {}),
+        prompt: `${prompt}\n\n${OPENAI_IMAGE_OUTPUT_REQUIREMENTS}`,
+        images: [{ image_url: imageDataUrl }],
+        size: OPENAI_IMAGE_SIZE,
+        quality: OPENAI_IMAGE_QUALITY,
+        output_format: OPENAI_IMAGE_OUTPUT_FORMAT,
+        stream: true,
+        partial_images: OPENAI_IMAGE_PARTIAL_IMAGES,
+      }),
+    });
+}
 
-  if (response.status === 401) {
-    // The status alone tells us to stop. Don't wait for a potentially slow body.
-    void response.body?.cancel().catch(() => {});
-    throw new ImageEditError("invalid_credentials");
-  }
-  if (!response.ok) {
-    throw editError(await response.json().catch(() => null), response.status);
-  }
-
+async function relayEdit(
+  response: Response,
+  styleId: PhotoboothStyleId,
+  emit: EmitFn,
+) {
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("text/event-stream") && response.body) {
-    return relayOpenAiStream(response.body, style.id, emit);
+    return relayOpenAiStream(response.body, styleId, emit);
   }
 
   const payload = (await response.json()) as {
+    type?: unknown;
     error?: unknown;
     data?: Array<{ b64_json?: string; output_format?: string }>;
   };
-  if (payload.error) throw editError(payload);
+  if (payload.error || payload.type === "error") throw editError(payload);
   const first = payload.data?.[0];
   if (typeof first?.b64_json !== "string" || !first.b64_json) {
     throw new ImageEditError("failed");
   }
   emit("style-final", {
-    styleId: style.id,
+    styleId,
     imageDataUrl: toDataUrl(first.b64_json, first.output_format),
   });
 }
@@ -212,13 +210,26 @@ async function runEdits(
   [first, ...rest]: PhotoboothStyleId[],
   signal: AbortSignal,
   emit: EmitFn,
-  edit: (id: PhotoboothStyleId, send: EmitFn) => Promise<void>,
+  requestEdit: (prompt: string) => Promise<Response>,
 ) {
   const ready = Promise.withResolvers<void>();
+  const release = () => ready.resolve();
+  const timer = rest.length ? setTimeout(release, 5_000) : undefined;
   let waiting = true;
   const run = async (id: PhotoboothStyleId) => {
     try {
-      await edit(id, (event, data) => {
+      const style = findPhotoboothStyle(id);
+      if (!style || signal.aborted) return;
+      emit("style-start", { styleId: id, label: style.label });
+      const response = await requestEdit(style.prompt);
+      if (!response.ok) {
+        // Stop the deadline before reading a denial body. A style-specific
+        // policy failure will still release the other edits when classified.
+        if (response.status === 401 || response.status === 403)
+          clearTimeout(timer);
+        throw await responseError(response);
+      }
+      await relayEdit(response, id, (event, data) => {
         emit(event, data);
         if (event === "style-partial" || event === "style-final")
           ready.resolve();
@@ -237,9 +248,6 @@ async function runEdits(
   };
 
   const firstEdit = run(first);
-  if (!rest.length) return firstEdit;
-  const release = () => ready.resolve();
-  const timer = setTimeout(release, 5_000);
   signal.addEventListener("abort", release, { once: true });
   try {
     await Promise.race([firstEdit, ready.promise]);
@@ -361,17 +369,14 @@ export async function POST(request: NextRequest) {
             })),
         });
 
-        await runEdits(styleIds, signal, emit, (id, send) =>
-          runStyleEdit(
-            id,
-            model,
-            complexity,
-            imageDataUrl,
-            apiKey,
-            send,
-            signal,
-          ),
+        const requestEdit = createEditRequest(
+          model,
+          complexity,
+          imageDataUrl,
+          apiKey,
+          signal,
         );
+        await runEdits(styleIds, signal, emit, requestEdit);
         emit("session-complete", {});
       } catch (cause) {
         const error =

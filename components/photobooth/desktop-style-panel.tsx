@@ -23,8 +23,8 @@ export const DesktopStylePanel = ({
   selectedComplexity,
   onComplexityChange,
 }: DesktopStylePanelProps) => (
-  <aside className="hidden h-full w-1/5 min-w-[260px] max-w-[340px] overflow-hidden rounded-3xl border bg-card/90 lg:block">
-    <div className="flex h-full flex-col">
+  <aside className="hidden h-full w-1/5 min-w-[260px] max-w-[340px] overflow-y-auto rounded-3xl border bg-card/90 lg:block">
+    <div className="flex h-full min-h-[26rem] flex-col">
       <div className="border-b p-3">
         <ModelSelector
           selectedModel={selectedModel}
