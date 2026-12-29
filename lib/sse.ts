@@ -86,3 +86,12 @@ export async function* readSse(stream: ReadableStream<Uint8Array>) {
     reader.releaseLock();
   }
 }
+
+/** Interpret image stream controls without normalizing SSE payloads. */
+export async function* readImageEvents(stream: ReadableStream<Uint8Array>) {
+  for await (const { eventName, data } of readSse(stream)) {
+    // Only a standalone marker may end the stream. Keep multiline data intact.
+    if (/^[ \t]*\[DONE\][ \t]*$/.test(data)) return;
+    yield { eventName: eventName.trim(), data };
+  }
+}
