@@ -19,13 +19,12 @@ export const parseSseChunk = (rawChunk: string): ParsedSseChunk | null => {
 
   for (const line of lines) {
     if (!line || line.startsWith(":")) continue;
-    if (line.startsWith("event:")) {
-      eventName = line.slice(6).trim();
-      continue;
-    }
-    if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trimStart());
-    }
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    // SSE consumes one optional space after the colon, preserving payload whitespace.
+    const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    if (field === "event") eventName = value || "message";
+    if (field === "data") dataLines.push(value);
   }
 
   if (!dataLines.length) return null;

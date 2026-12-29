@@ -84,6 +84,16 @@ test("SSE framing preserves UTF-8 and multiline data at every byte boundary", as
   }
 });
 
+test("SSE data preserves indentation and empty fields across byte boundaries", async () => {
+  const source = byteStream(
+    "event: preview\ndata:   first\ndata\ndata:\tsecond: value\n\nevent:\ndata: last\n\n",
+  );
+  assert.deepEqual(await Array.fromAsync(readSse(source)), [
+    { eventName: "preview", data: "  first\n\n\tsecond: value" },
+    { eventName: "message", data: "last" },
+  ]);
+});
+
 test("upstream SSE media type ignores case, whitespace and parameters", async (t) => {
   const partial = formatSseChunk("image_edit.partial_image", { b64_json: png });
   const final = formatSseChunk("image_edit.completed", { b64_json: png });
