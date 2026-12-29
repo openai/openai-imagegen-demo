@@ -28,7 +28,7 @@ import {
   PHOTOBOOTH_STYLES,
   type PhotoboothStyleId,
 } from "@/lib/photobooth-styles";
-import { formatSseChunk, isEventStream, readSse } from "@/lib/sse";
+import { formatSseChunk, isEventStream, readImageEvents } from "@/lib/sse";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -115,8 +115,7 @@ async function relayOpenAiStream(
   styleId: PhotoboothStyleId,
   emit: EmitFn,
 ) {
-  for await (const { eventName, data } of readSse(stream)) {
-    if (data === "[DONE]") break;
+  for await (const { eventName, data } of readImageEvents(stream)) {
     let payload: StreamPayload;
     try {
       payload = JSON.parse(data) ?? {};

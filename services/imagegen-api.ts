@@ -7,7 +7,7 @@ import {
   supportsImageComplexity,
 } from "@/lib/image-models";
 import type { PhotoboothStyleId } from "@/lib/photobooth-styles";
-import { isEventStream, readSse } from "@/lib/sse";
+import { isEventStream, readImageEvents } from "@/lib/sse";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && !!value && !Array.isArray(value);
@@ -120,8 +120,7 @@ export const streamImagegenStyles = async ({
     return;
   }
 
-  for await (const { eventName, data } of readSse(response.body)) {
-    if (data === "[DONE]") break;
+  for await (const { eventName, data } of readImageEvents(response.body)) {
     const name = eventNames.find((value) => value === eventName);
     if (!name) continue;
     let payload: unknown;

@@ -94,6 +94,20 @@ test("SSE data preserves indentation and empty fields across byte boundaries", a
   ]);
 });
 
+test("SSE distinguishes missing data from empty data and preserves event names", async () => {
+  const source = byteStream(
+    "event: ignored\nData: wrong case\ndata : wrong field\n\n" +
+      "event: preview\nevent\ndata\n\n" +
+      "event: old\nevent:\ndata:\n\n" +
+      "event:  preview:one \ndata: x \n\n",
+  );
+  assert.deepEqual(await Array.fromAsync(readSse(source)), [
+    { eventName: "message", data: "" },
+    { eventName: "message", data: "" },
+    { eventName: " preview:one ", data: "x " },
+  ]);
+});
+
 test("upstream SSE media type ignores case, whitespace and parameters", async (t) => {
   const partial = formatSseChunk("image_edit.partial_image", { b64_json: png });
   const final = formatSseChunk("image_edit.completed", { b64_json: png });
@@ -152,6 +166,34 @@ for (const ending of ["\n", "\r\n", "\r"]) {
   });
 }
 
+test("the route accepts a padded final after nonterminal [DONE] text", async (t) => {
+  const stream =
+    "data: [DONE] extra\n\ndata\ndata: [DONE]\n\n" +
+    formatSseChunk(" image_edit.completed\t", { b64_json: png });
+  mockEdits(t, () => new Response(byteStream(stream), { headers }));
+  const result = await (await generate()).text();
+  assert.equal(result.match(/event: style-final/g)?.length, styleIds.length);
+});
+
+test("the client trims event names without changing payload strings", async (t) => {
+  const message = "  Please retry\t";
+  const events =
+    formatSseChunk("\tstyle-error ", { styleId: "knitted", message }) +
+    formatSseChunk(" session-complete ", {});
+  t.mock.method(globalThis, "fetch", () => new Response(events, { headers }));
+  const received: unknown[] = [];
+  await streamImagegenStyles({
+    model: DEFAULT_IMAGE_MODEL,
+    imageDataUrl,
+    styleIds: ["knitted"],
+    onEvent: (name, payload) => received.push([name, payload]),
+  });
+  assert.deepEqual(received, [
+    ["style-error", { styleId: "knitted", message }],
+    ["session-complete", {}],
+  ]);
+});
+
 const modelError = { code: "model_not_found", message: marker };
 const credentials = { code: "invalid_api_key", message: marker };
 const denials: Record<string, () => Response> = {
@@ -172,6 +214,10 @@ const denials: Record<string, () => Response> = {
     Response.json({ type: "error", ...modelError }),
   "streamed credentials": () =>
     new Response(formatSseChunk("error", credentials), { headers }),
+  "padded streamed credentials": () =>
+    new Response(byteStream(formatSseChunk(" error\t", credentials)), {
+      headers,
+    }),
   "nested credentials": () =>
     new Response(formatSseChunk("error", { error: credentials }), { headers }),
   "CR-only model denial": () =>
@@ -339,6 +385,8 @@ test("downstream cancellation while waiting prevents any further edits", async (
   assert.equal(edits.mock.callCount(), 1);
 });
 
+const stopMarkers = ["data: [DONE]", "data:  [DONE]", "data:\t[DONE] \t"];
+
 test("malformed and premature terminal events never count as completion", async (t) => {
   const stream = async (text: string) => {
     const fetch = t.mock.method(
@@ -362,20 +410,20 @@ test("malformed and premature terminal events never count as completion", async 
   };
   await stream("event: session-complete\ndata: {");
   await stream("event: style-final\ndata: null\n\n");
-  await stream(`data: [DONE]\n\n${formatSseChunk("session-complete", {})}`);
-  mockEdits(
-    t,
-    () =>
-      new Response(
-        "data: [DONE]\n\n" +
-          formatSseChunk("image_edit.completed", { b64_json: png }),
-        { headers },
-      ),
-  );
-  const result = await (await generate()).text();
-  assert.doesNotMatch(result, /style-final/);
-  assert.match(result, /before a final image/);
+  for (const stop of stopMarkers) {
+    await stream(`${stop}\n\n${formatSseChunk("session-complete", {})}`);
+  }
 });
+
+for (const stop of stopMarkers) {
+  test(`the route ignores final images after ${JSON.stringify(stop)}`, async (t) => {
+    const final = formatSseChunk("image_edit.completed", { b64_json: png });
+    mockEdits(t, () => new Response(`${stop}\n\n${final}`, { headers }));
+    const result = await (await generate()).text();
+    assert.doesNotMatch(result, /style-final/);
+    assert.match(result, /before a final image/);
+  });
+}
 
 test("an edit batch keeps the original endpoint, project and credentials", async (t) => {
   const previous = {
